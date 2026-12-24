@@ -137,6 +137,7 @@ export interface MerchantPaymentDetail {
   paymentStatus: string
   createdAt: string
   cancelAvailable: boolean // 취소 버튼 노출 기준
+  cancellableAmount: number // 더 취소할 수 있는 금액. 취소할 수 없는 거래면 0
 }
 
 export interface MerchantPaymentDetailResponse {
@@ -151,31 +152,41 @@ export function fetchMerchantPaymentDetail(
   return apiFetch<MerchantPaymentDetailResponse>(`/merchant/payments/${transactionId}`)
 }
 
-// MERCHANT-004: 결제 취소 (PIN 인증)
+// MERCHANT-004: 결제 취소 (PIN 인증). 결제 금액의 일부만 취소할 수 있다.
 export interface PaymentCancelResult {
   transactionUuid: string
   status: string // 'SUCCESS' | 'UNKNOWN' — SUCCESS만 확정 취소
   approvalNumber: string
-  amount: number
+  amount: number // 이번에 취소한 금액
+  remainingAmount: number // 이 결제에서 더 취소할 수 있는 금액
   confirmedAt: string
 }
 
 // POST /api/v1/merchant/payments/{transactionId}/cancel
 export function cancelMerchantPayment(
   transactionId: number,
-  paymentPin: string
+  body: {
+    paymentPin: string
+    amount: number
+    requestKey: string // 같은 취소를 다시 보냈는지 서버가 알아보는 키
+  }
 ): Promise<PaymentCancelResult> {
   return apiFetch<PaymentCancelResult>(`/merchant/payments/${transactionId}/cancel`, {
     method: 'POST',
-    body: JSON.stringify({ paymentPin }),
+    body: JSON.stringify(body),
   })
 }
 
 // MERCHANT-004-R: 결제 취소 복구 (UNKNOWN 미확정 건을 Bank 상태 조회로 수렴)
+// 응답을 받지 못해 취소 번호를 모를 때도 찾을 수 있도록 취소할 때 보낸 키로 확인한다.
 // POST /api/v1/merchant/payments/{transactionId}/cancel/recover
-export function recoverMerchantCancel(transactionId: number): Promise<PaymentCancelResult> {
+export function recoverMerchantCancel(
+  transactionId: number,
+  requestKey: string
+): Promise<PaymentCancelResult> {
   return apiFetch<PaymentCancelResult>(`/merchant/payments/${transactionId}/cancel/recover`, {
     method: 'POST',
+    body: JSON.stringify({ requestKey }),
   })
 }
 
