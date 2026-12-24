@@ -31,12 +31,14 @@ class PaymentControllerTest {
     @ParameterizedTest(name = "{0}")
     @ValueSource(
             strings = {
-                "{\"merchantPartyId\": 2, \"amount\": -10000}",
-                "{\"merchantPartyId\": 2, \"amount\": 0}",
-                "{\"merchantPartyId\": 2}",
-                "{\"amount\": 10000}"
+                "{\"merchantPartyId\": 2, \"amount\": -10000, \"requestKey\": \"key-1\"}",
+                "{\"merchantPartyId\": 2, \"amount\": 0, \"requestKey\": \"key-1\"}",
+                "{\"merchantPartyId\": 2, \"requestKey\": \"key-1\"}",
+                "{\"amount\": 10000, \"requestKey\": \"key-1\"}",
+                "{\"merchantPartyId\": 2, \"amount\": 10000}",
+                "{\"merchantPartyId\": 2, \"amount\": 10000, \"requestKey\": \" \"}"
             })
-    @DisplayName("금액이 0보다 크지 않거나 가맹점이 없으면 결제를 만들지 않고 400으로 답한다")
+    @DisplayName("금액이 0보다 크지 않거나 가맹점, 요청 키가 없으면 결제를 만들지 않고 400으로 답한다")
     void createPaymentIntent_rejectsInvalidRequest(String body) throws Exception {
         mockMvc.perform(
                         post("/api/v1/payment/intents")

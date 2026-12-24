@@ -39,7 +39,15 @@
 ## Payment Flow
 
 QR에는 가맹점 id가 들어있다. 소비자가 QR을 스캔하면 가맹점 정보를 조회하고, 금액 입력 화면으로 전환한 뒤 결제를 실행한다.
-결제 의도 생성은 서버가 소비자·가맹점·금액 fingerprint 기준으로 30초 dedup을 적용한다. 같은 fingerprint가 30초 안에 다시 들어오면 새 거래를 만들지 않고 기존 `transactionUuid`를 반환한다.
+결제창은 열릴 때(금액을 바꾸면 다시) `requestKey`를 만들어 결제 의도 생성에 함께 보낸다. 서버는 이 키로 같은 요청인지만 알아보고, 결제 번호(`transactionUuid`)는 계속 서버가 만든다.
+
+| 요청 | 응답 |
+| --- | --- |
+| 같은 소비자가 같은 `requestKey`를 다시 보냄 (동시에 온 경우 포함) | 처음 저장한 결제의 `transactionUuid`. DB 유일 키(`from_party_id`, `request_key`)로 한 건만 저장한다 |
+| 같은 `requestKey`인데 가맹점이나 금액이 다름 | `409 IDEMPOTENCY_CONFLICT` |
+| `requestKey`는 다르지만 같은 가맹점·금액의 결제가 10분 안에 끝나지 않은 채(`PENDING`, `PROCESSING`, `UNKNOWN`) 남아 있음 | 남아 있는 결제의 `transactionUuid` |
+| 그 밖의 요청 | 새 결제 |
+
 실행되지 않은 `PENDING` 결제 의도는 10분 TTL 경과 후 5분 주기 스케줄러가 `EXPIRED`로 닫는다.
 
 ```mermaid
@@ -150,7 +158,7 @@ SMS 인증과 계좌 1원 인증은 mock으로 처리한다. 백엔드는 인증
 | `ACCOUNT-003` | 계좌 삭제 | `DELETE` | `/accounts/{accountId}` | `O` | `USER \| MERCHANT` | 본인 계좌만 삭제 |
 | `ACCOUNT-004` | 주거래 계좌 변경 | `PATCH` | `/accounts/{accountId}/primary` | `O` | `USER \| MERCHANT` | 본인 계좌만 변경 |
 | `PAY-001` | QR 가맹점 정보 조회 | `GET` | `/merchant/{merchantId}` | `O` | `USER` | QR 스캔 후 결제 플로우 진입 |
-| `PAY-002` | 결제 의도 생성 | `POST` | `/payment/intents` | `O` | `USER` | 금액·가맹점 정보 전달; 서버 fingerprint 30초 dedup 후 transactionUuid 반환 |
+| `PAY-002` | 결제 의도 생성 | `POST` | `/payment/intents` | `O` | `USER` | 금액·가맹점 정보와 `requestKey` 전달; 같은 키는 한 건만 저장하고 같은 transactionUuid 반환 (상세는 Payment Flow) |
 | `PAY-003` | 결제 실행 | `POST` | `/payment/execute` | `O` | `USER` | 소비자 전용; 결과 SUCCESS/UNKNOWN=200, FAILED=4xx (상세는 Payment Flow) |
 | `PAY-004` | 결제 상태 복구 | `POST` | `/payment/{transactionUuid}/recover` | `O` | `USER` | 결제 실패·중단 시 상태 복구 |
 | `CHARGE-001` | 충전 정보 조회 | `GET` | `/charge/init` | `O` | `USER` | 충전 한도·할인 계산 (조회 전용) |

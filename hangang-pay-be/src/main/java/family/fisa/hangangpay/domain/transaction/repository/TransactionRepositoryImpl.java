@@ -124,17 +124,25 @@ public class TransactionRepositoryImpl implements TransactionRepository {
         return jpaRepository.expireStalePendingIntents(TransactionType.PAYMENT, now, threshold);
     }
 
-    /** 재사용 대상 - PAYMENT + PENDING + 같은 from/to/amount + createdAt > threshold(만료 전) 최신 1건 */
     @Override
-    public Optional<Transaction> findLivePendingPayment(
+    public Optional<Transaction> findByRequestKey(Long fromPartyId, String requestKey) {
+        return jpaRepository.findByFromParty_IdAndRequestKey(fromPartyId, requestKey);
+    }
+
+    /** 재사용 대상 - 끝나지 않은 PAYMENT + 같은 from/to/amount + createdAt > threshold 최신 1건 */
+    @Override
+    public Optional<Transaction> findUnfinishedPayment(
             Long fromPartyId, Long toPartyId, BigDecimal amount, LocalDateTime threshold) {
         return jpaRepository
-                .findFirstByFromParty_IdAndToParty_IdAndAmountAndTransactionTypeAndStatusAndCreatedAtAfterOrderByCreatedAtDesc(
+                .findFirstByFromParty_IdAndToParty_IdAndAmountAndTransactionTypeAndStatusInAndCreatedAtAfterOrderByCreatedAtDesc(
                         fromPartyId,
                         toPartyId,
                         amount,
                         TransactionType.PAYMENT,
-                        TransactionStatus.PENDING,
+                        List.of(
+                                TransactionStatus.PENDING,
+                                TransactionStatus.PROCESSING,
+                                TransactionStatus.UNKNOWN),
                         threshold);
     }
 

@@ -273,7 +273,12 @@ function testCharge(headers) {
 function testPayment(headers) {
   const intentRes = http.post(
     `${BASE_URL}/api/v1/payment/intents`,
-    JSON.stringify({ merchantPartyId: MERCHANT_PARTY_ID, amount: 1000, itemName: 'k6 멱등성' }),
+    JSON.stringify({
+      merchantPartyId: MERCHANT_PARTY_ID,
+      amount: 1000,
+      itemName: 'k6 멱등성',
+      requestKey: uuidv4(),
+    }),
     { headers, tags: { name: 'payment_intent' } },
   );
   if (!check(intentRes, { 'payment intent 성공': (r) => r.status === 200 || r.status === 201 })) {

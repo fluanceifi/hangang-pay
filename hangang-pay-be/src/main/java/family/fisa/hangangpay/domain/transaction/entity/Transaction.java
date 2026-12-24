@@ -33,6 +33,7 @@ import lombok.NoArgsConstructor;
  * discountRate            |   ✓    |    ✓     |    -    |   -
  * approvalNumber          |   -    |    ✓     |    ✓    |   ✓
  * itemName                |   -    |    -     |    ✓    |   -
+ * requestKey              |   -    |    -     |    ✓    |   -
  * txHash                  |   ✓    |    ✓     |    ✓    |   ✓ (BankClient 응답에서 채움)
  * bankTransactionId       |   ✓    |    ✓     |    ✓    |   ✓
  * originalTransactionUuid |   -    |    -     |    -    |   ✓
@@ -41,7 +42,12 @@ import lombok.NoArgsConstructor;
  * <p>유효성은 정적 팩토리 메서드(forCharge/forExchange/forPayment/forCancel)에서 강제.
  */
 @Entity
-@Table(name = "transaction")
+@Table(
+        name = "transaction",
+        uniqueConstraints =
+                @UniqueConstraint(
+                        name = "uk_transaction_from_party_request_key",
+                        columnNames = {"from_party_id", "request_key"}))
 @Getter
 @Builder
 @AllArgsConstructor
@@ -120,6 +126,10 @@ public class Transaction extends BaseEntity {
     /** PAYMENT 전용 - 상품명 */
     @Column(name = "item_name", length = 100)
     private String itemName;
+
+    /** PAYMENT 전용 - 결제창이 만든 요청 키. 한 사용자의 같은 키는 한 건만 저장된다 */
+    @Column(name = "request_key", length = 36)
+    private String requestKey;
 
     /** 블록체인 증거 (blockchain_ledger 매칭 키, FK 없음) */
     @Column(name = "tx_hash", length = 100)
@@ -308,6 +318,11 @@ public class Transaction extends BaseEntity {
                 || this.status != TransactionStatus.SUCCESS) {
             throw new BusinessException(TransactionErrorCode.PAYMENT_NOT_CANCELLABLE);
         }
+    }
+
+    /** 결제창이 만든 요청 키 세팅 */
+    public void assignRequestKey(String requestKey) {
+        this.requestKey = requestKey;
     }
 
     /** id 확보 후, 승인번호 세팅 - forCancel 팩토리에서는 id가 없으므로 별도 메서드 사용 */

@@ -88,12 +88,17 @@ Table transaction {
 
   approval_number varchar(50) [unique, note: 'PAYMENT/CANCEL 승인번호']
   item_name varchar(100) [note: 'PAYMENT 상품명']
+  request_key varchar(36) [note: 'PAYMENT 전용. 결제창이 만든 요청 키']
 
   tx_hash varchar(100) [note: 'blockchain_ledger 매칭 키. FK 없음']
   bank_transaction_id varchar(100) [note: 'account_ledger.id 값. FK 없음']
 
   created_at datetime [not null]
   updated_at datetime [not null]
+
+  indexes {
+    (from_party_id, request_key) [unique, note: '같은 사용자의 같은 요청을 한 건만 저장']
+  }
 }
 ```
 
@@ -108,6 +113,7 @@ Table transaction {
 - `bank_account`, `bank_wallet`, `blockchain_ledger`, 컨트랙트 주소와 실행 책임은 `hangang-pay-bank`에 둔다.
 - BE는 bank가 보유한 custodial wallet의 address만 `wallet.address`에 저장한다.
 - 충전, 환전, 결제, 결제 취소는 `transaction` 테이블에서 `transaction_type`으로 구분한다.
+- 같은 결제 요청이 두 번 저장되는 것은 `transaction(from_party_id, request_key)` 유일 키가 막는다. 키가 없는 거래(`NULL`)는 여러 건 저장할 수 있다.
 - 블록체인 증거와 은행 거래 식별자는 `transaction.tx_hash`, `transaction.bank_transaction_id`에 저장하며 FK로 묶지 않는다.
 
 ## Enum Values

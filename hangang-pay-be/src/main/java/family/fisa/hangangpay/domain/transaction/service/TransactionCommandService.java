@@ -5,11 +5,6 @@ import family.fisa.hangangpay.client.bank.BankClient;
 import family.fisa.hangangpay.client.bank.dto.BankTransactionStatusResponse;
 import family.fisa.hangangpay.client.bank.dto.CancelResponse;
 import family.fisa.hangangpay.client.bank.dto.PaymentResponse;
-import family.fisa.hangangpay.domain.merchant.code.MerchantErrorCode;
-import family.fisa.hangangpay.domain.merchant.entity.Merchant;
-import family.fisa.hangangpay.domain.merchant.repository.MerchantRepository;
-import family.fisa.hangangpay.domain.party.entity.Party;
-import family.fisa.hangangpay.domain.party.repository.PartyRepository;
 import family.fisa.hangangpay.domain.transaction.code.TransactionErrorCode;
 import family.fisa.hangangpay.domain.transaction.dto.BankErrorBody;
 import family.fisa.hangangpay.domain.transaction.dto.BankOutcome;
@@ -19,26 +14,22 @@ import family.fisa.hangangpay.domain.transaction.dto.request.PaymentIntentCreate
 import family.fisa.hangangpay.domain.transaction.dto.response.PaymentCancelResponse;
 import family.fisa.hangangpay.domain.transaction.dto.response.PaymentExecutionResponse;
 import family.fisa.hangangpay.domain.transaction.dto.response.PaymentIntentResponse;
-import family.fisa.hangangpay.domain.transaction.entity.Transaction;
 import family.fisa.hangangpay.domain.transaction.entity.TransactionStatus;
 import family.fisa.hangangpay.domain.transaction.internal.cancel.*;
 import family.fisa.hangangpay.domain.transaction.internal.payment.*;
 import family.fisa.hangangpay.domain.transaction.repository.TransactionRepository;
 import family.fisa.hangangpay.domain.transaction.service.cancel.CancelExecutionStateWriter;
 import family.fisa.hangangpay.domain.transaction.service.payment.PaymentExecutionStateWriter;
-import family.fisa.hangangpay.domain.wallet.code.error.WalletErrorCode;
-import family.fisa.hangangpay.domain.wallet.entity.Wallet;
-import family.fisa.hangangpay.domain.wallet.repository.WalletRepository;
+import family.fisa.hangangpay.domain.transaction.service.payment.PaymentIntentWriter;
 import family.fisa.hangangpay.global.code.error.BaseErrorCode;
-import family.fisa.hangangpay.global.code.error.GeneralErrorCode;
 import family.fisa.hangangpay.global.exception.BusinessException;
 import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.Optional;
-import java.util.UUID;
 import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -49,7 +40,6 @@ import org.springframework.web.client.RestClientResponseException;
 @Service
 @RequiredArgsConstructor
 public class TransactionCommandService {
-    private static final long PAYMENT_INTENT_TTL_MINUTES = 10L;
     private static final long BANK_RETRY_DELAY_MILLIS = 200L;
 
     /** 은행에 기록이 없어도 이 시간까지는 실패로 확정하지 않는다. 은행이 요청을 아직 처리하고 있을 수 있다. */
@@ -67,80 +57,31 @@ public class TransactionCommandService {
     private static final ObjectMapper BANK_ERROR_MAPPER = new ObjectMapper();
 
     private final TransactionRepository transactionRepository;
-    private final MerchantRepository merchantRepository;
-    private final WalletRepository walletRepository;
-    private final PartyRepository partyRepository;
     private final BankClient bankClient;
     private final PaymentIdempotencyStore paymentIdempotencyStore;
-    private final PaymentIntentDedupStore paymentIntentDedupStore;
     private final PaymentLockManager paymentLockManager;
     private final PaymentRateLimiter paymentRateLimiter;
-    private final PaymentRequestHashGenerator paymentRequestHashGenerator;
     private final CancelIdempotencyStore cancelIdempotencyStore;
     private final CancelLockManager cancelLockManager;
+    private final PaymentIntentWriter paymentIntentWriter;
     private final PaymentExecutionStateWriter paymentExecutionStateWriter;
     private final CancelExecutionStateWriter cancelExecutionStateWriter;
     private final CancelRequestHashGenerator cancelRequestHashGenerator;
 
-    @Transactional
+    /** 같은 요청이 동시에 와도 결제는 한 건만 저장되고, 모두 같은 번호를 받는다. */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public PaymentIntentResponse createPaymentIntent(
             Long partyId, PaymentIntentCreateRequest request) {
 
         /** 요청을 처리하기 전, TokenBucket 방식을 이용하여 Quota 확인 */
         paymentRateLimiter.checkIntentRateLimit(partyId, request.merchantPartyId());
 
-        /** DB 조회 */
-        Party userParty = getParty(partyId);
-        Merchant merchant = getMerchant(request.merchantPartyId());
-        Wallet userWallet = getWallet(partyId);
-        Wallet merchantWallet = getWallet(request.merchantPartyId());
-
-        // 1. 살아있는 PENDING 재사용 (DB가 진실 = 30초~10분 구간도 정확히 재사용)
-        LocalDateTime liveThreshold = LocalDateTime.now().minusMinutes(PAYMENT_INTENT_TTL_MINUTES);
-        Optional<Transaction> live =
-                transactionRepository.findLivePendingPayment(
-                        userParty.getId(),
-                        merchant.getParty().getId(),
-                        request.amount(),
-                        liveThreshold);
-        if (live.isPresent()) {
-            return PaymentIntentResponse.from(live.get(), merchant, intentExpiresAt(live.get()));
+        try {
+            return paymentIntentWriter.findOrCreate(partyId, request);
+        } catch (DataIntegrityViolationException e) {
+            // 같은 키의 요청이 방금 먼저 저장됐다. 새 트랜잭션에서 다시 찾으면 그 결제가 나온다.
+            return paymentIntentWriter.findOrCreate(partyId, request);
         }
-
-        /** 결제 실행 전에 서버 발급 transactionUuid로 PENDING 결제 의도를 생성한다 */
-        String fingerprint =
-                paymentRequestHashGenerator.generateIntentExecutionHash(
-                        userParty.getId(), merchant.getParty().getId(), request.amount());
-        String transactionUuid = UUID.randomUUID().toString();
-        Optional<String> existingTransactionUuid =
-                paymentIntentDedupStore.reserve(fingerprint, transactionUuid);
-
-        if (existingTransactionUuid.isPresent()) {
-            Optional<Transaction> existing =
-                    transactionRepository.findByTransactionUuid(existingTransactionUuid.get());
-
-            if (existing.isPresent()) {
-                LocalDateTime expiresAt = intentExpiresAt(existing.get());
-                return PaymentIntentResponse.from(existing.get(), merchant, expiresAt);
-            }
-        }
-
-        Transaction transaction =
-                Transaction.forPayment(
-                        transactionUuid,
-                        userParty,
-                        merchant.getParty(),
-                        userWallet,
-                        merchantWallet,
-                        request.amount(),
-                        null,
-                        request.itemName());
-
-        Transaction saved = transactionRepository.save(transaction);
-
-        LocalDateTime expiresAt = LocalDateTime.now().plusMinutes(PAYMENT_INTENT_TTL_MINUTES);
-
-        return PaymentIntentResponse.from(saved, merchant, expiresAt);
     }
 
     /** Propagation.NOT_SUPPORTED: 트랜잭션 없이 실행 */
@@ -391,28 +332,6 @@ public class TransactionCommandService {
                 .findById(transactionId)
                 .orElseThrow(() -> new BusinessException(TransactionErrorCode.PAYMENT_NOT_FOUND))
                 .getTransactionUuid();
-    }
-
-    private Party getParty(Long partyId) {
-        return partyRepository
-                .findById(partyId)
-                .orElseThrow(() -> new BusinessException(GeneralErrorCode.COMMON_NOT_FOUND));
-    }
-
-    private Merchant getMerchant(Long merchantPartyId) {
-        return merchantRepository
-                .findByParty_Id(merchantPartyId)
-                .orElseThrow(() -> new BusinessException(MerchantErrorCode.MERCHANT_NOT_FOUND));
-    }
-
-    private Wallet getWallet(Long partyId) {
-        return walletRepository
-                .findByParty_Id(partyId)
-                .orElseThrow(() -> new BusinessException(WalletErrorCode.WALLET_NOT_FOUND));
-    }
-
-    private LocalDateTime intentExpiresAt(Transaction transaction) {
-        return transaction.getCreatedAt().plusMinutes(PAYMENT_INTENT_TTL_MINUTES);
     }
 
     /** Bank 쓰기 호출 + 일시적 오류 1회 재시도를 한다. bank가 transactionUuid로 멱등 처리를 하므로 재호출은 안전하다. */
