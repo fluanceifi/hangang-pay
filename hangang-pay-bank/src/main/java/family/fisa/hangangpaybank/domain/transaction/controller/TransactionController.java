@@ -16,6 +16,7 @@ import family.fisa.hangangpaybank.domain.transaction.service.TransactionCommandS
 import family.fisa.hangangpaybank.global.response.ApiResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -65,7 +66,7 @@ public class TransactionController {
     @Operation(summary = "결제", description = "지갑 → 지갑 토큰 transfer.")
     @PostMapping("/payment")
     public ResponseEntity<ApiResponse<PaymentResponse>> payment(
-            @RequestBody PaymentRequest request) {
+            @Valid @RequestBody PaymentRequest request) {
         // 1. 결제 처리
         PaymentResponse response = transactionCommandService.payment(request);
 
@@ -78,7 +79,8 @@ public class TransactionController {
 
     @Operation(summary = "결제 취소", description = "결제의 역방향 transfer로 취소를 기록한다.")
     @PostMapping("/cancel")
-    public ResponseEntity<ApiResponse<CancelResponse>> cancel(@RequestBody CancelRequest request) {
+    public ResponseEntity<ApiResponse<CancelResponse>> cancel(
+            @Valid @RequestBody CancelRequest request) {
         // 1. 결제 취소 처리
         CancelResponse response = transactionCommandService.cancel(request);
 
