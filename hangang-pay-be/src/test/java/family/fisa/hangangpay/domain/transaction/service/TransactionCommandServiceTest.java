@@ -504,16 +504,22 @@ class TransactionCommandServiceTest {
     }
 
     @Test
-    @DisplayName("SUCCESS 같은 최종 상태는 복구 대상이 아니다")
-    void recoverPayment_rejectsNonRecoverableStatus() {
-        givenPaymentRecoveryPrepareThrows(TransactionErrorCode.PAYMENT_NOT_RECOVERABLE);
+    @DisplayName("이미 확정된 결제를 복구하면 은행을 부르지 않고 그 결과를 반환한다")
+    void recoverPayment_returnsSettledResult() {
+        PaymentExecutionResponse settled = paymentRecoveryResponse(TransactionStatus.SUCCESS);
+        given(paymentLockManager.withTransactionLock(eq(TRANSACTION_UUID), any()))
+                .willAnswer(
+                        invocation -> {
+                            Supplier<PaymentExecutionResponse> supplier = invocation.getArgument(1);
+                            return supplier.get();
+                        });
+        given(paymentExecutionStateWriter.findSettledResult(USER_PARTY_ID, TRANSACTION_UUID))
+                .willReturn(Optional.of(settled));
 
-        assertThatThrownBy(
-                        () ->
-                                transactionCommandService.recoverPayment(
-                                        USER_PARTY_ID, TRANSACTION_UUID))
-                .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("code", TransactionErrorCode.PAYMENT_NOT_RECOVERABLE);
+        PaymentExecutionResponse response =
+                transactionCommandService.recoverPayment(USER_PARTY_ID, TRANSACTION_UUID);
+
+        assertThat(response).isSameAs(settled);
 
         verify(bankClient, never()).getTransactionStatus(any());
     }

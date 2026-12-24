@@ -168,6 +168,13 @@ public class TransactionCommandService {
     }
 
     private PaymentExecutionResponse doRecoverPayment(Long partyId, String transactionUuid) {
+        // 0. 스케줄러가 먼저 확정한 결제는 은행을 부르지 않고 그 결과를 돌려준다
+        Optional<PaymentExecutionResponse> settled =
+                paymentExecutionStateWriter.findSettledResult(partyId, transactionUuid);
+        if (settled.isPresent()) {
+            return settled.get();
+        }
+
         // 1. 복구 대상 검증 + 복구용 uuid 확보 (UNKNOWN / PROCESSING)
         String recoveryUuid = paymentExecutionStateWriter.prepareRecovery(partyId, transactionUuid);
 

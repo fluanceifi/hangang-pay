@@ -93,6 +93,18 @@ FAILED 시 내려가는 정규화 에러 코드:
 | `CANCEL_ALREADY_FAILED` | `422` | `TRANSACTION_ALREADY_FAILED` |
 | `CANCEL_FAILED` | `502` | 매핑되지 않은 그 외 Bank 취소 실패(폴백) |
 
+### 같은 번호로 다시 실행했을 때
+
+다시 실행해도 되는지는 DB 상태로 판단한다. Redis 기록은 저장해 둔 응답을 돌려주는 데 쓴다.
+
+| 결제 상태 | 응답 |
+| --- | --- |
+| `PENDING` (요청 제한 등으로 은행을 부르기 전에 거절된 경우 포함) | 실행한다. 동시에 온 실행은 조건부 UPDATE가 한 건만 통과시킨다 |
+| `PROCESSING`, `UNKNOWN` | `409 PAYMENT_ALREADY_PROCESSING`. `UNKNOWN` 응답을 저장해 두었으면 그 응답 |
+| `SUCCESS` | 은행을 부르지 않고 성공 결과 |
+| `FAILED` | `422 PAYMENT_ALREADY_FAILED` |
+| `EXPIRED` | `410 PAYMENT_INTENT_EXPIRED` |
+
 ### 상태 복구(Recovery)
 
 `UNKNOWN`/`PROCESSING`으로 남은 거래는 복구 API로 은행 상태를 재조회해 종단 상태(`SUCCESS`/`FAILED`)로 수렴시킨다. 재실행이 아니라 **조회(`getStatus`) 기반 확정**이다.
@@ -105,6 +117,7 @@ FAILED 시 내려가는 정규화 에러 코드:
 복구 결과 처리:
 
 - **응답은 항상 `200`**이며 `result.status`로 결과를 전달한다. 실행(`execute`)과 달리 `FAILED`여도 예외(`4xx`)가 아니라 상태값으로 내려간다.
+- 스케줄러가 먼저 확정한 결제(`SUCCESS`/`FAILED`)는 은행을 조회하지 않고 그 결과를 돌려준다. 은행에 보낸 적이 없는 결제(`PENDING`/`EXPIRED`)는 `400 PAYMENT_NOT_RECOVERABLE`로 답한다.
 - 정상 조회: 은행 상태(`SUCCESS`/`FAILED`/`PROCESSING`)를 그대로 반영한다.
 - 은행 `404 TRANSACTION_NOT_FOUND`(원장에 기록 없음): 마지막으로 상태가 바뀐 뒤 5분이 지났으면 은행에 도달하지 못한 것으로 보고 `FAILED`로 확정한다. 그 전에는 은행이 아직 처리 중일 수 있어 그대로 둔다.
 - 은행 `5xx`, 타임아웃, 은행 오류 코드가 없는 `404`: 확정하지 않고 다음 복구 주기에 재시도한다.

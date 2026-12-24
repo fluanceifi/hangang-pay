@@ -136,7 +136,7 @@ class PaymentExecutionStateWriterTest {
     @Test
     @DisplayName("처리 중인 중복 요청은 PAYMENT_ALREADY_PROCESSING 예외가 발생한다")
     void prepareExecution_processingDuplicateThrowsAlreadyProcessing() {
-        Transaction transaction = paymentTransaction(TransactionStatus.PENDING);
+        Transaction transaction = paymentTransaction(TransactionStatus.PROCESSING);
 
         givenExecutionBase(transaction);
         given(

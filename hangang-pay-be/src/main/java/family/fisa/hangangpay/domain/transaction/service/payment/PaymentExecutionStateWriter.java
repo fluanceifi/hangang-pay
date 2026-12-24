@@ -15,6 +15,7 @@ import family.fisa.hangangpay.domain.user.entity.User;
 import family.fisa.hangangpay.domain.user.repository.UserRepository;
 import family.fisa.hangangpay.global.exception.BusinessException;
 import java.time.LocalDateTime;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -63,11 +64,16 @@ public class PaymentExecutionStateWriter {
             throw new BusinessException(TransactionErrorCode.IDEMPOTENCY_CONFLICT);
         }
 
-        if (decision.type() == PaymentIdempotencyDecisionType.PROCESSING) {
-            throw new BusinessException(TransactionErrorCode.PAYMENT_ALREADY_PROCESSING);
+        // 여기부터는 DB 상태로 판단한다. Redis 기록만 보면, 은행을 부르기 전에 거절된 요청(429 등)도 7일 동안 '처리 중'으로 보인다.
+        switch (transaction.getStatus()) {
+            case SUCCESS -> {
+                return PaymentExecutionPreparationResult.snapshot(settledResponse(transaction));
+            }
+            case FAILED -> throw new BusinessException(TransactionErrorCode.PAYMENT_ALREADY_FAILED);
+            case PROCESSING, UNKNOWN ->
+                    throw new BusinessException(TransactionErrorCode.PAYMENT_ALREADY_PROCESSING);
+            default -> transaction.validateExecutableStatus();
         }
-
-        transaction.validateExecutableStatus();
 
         paymentRateLimiter.checkExecutionRateLimit(
                 partyId, transaction.getToParty().getId(), transactionUuid);
@@ -131,6 +137,19 @@ public class PaymentExecutionStateWriter {
                     attempts,
                     transactionUuid);
         }
+    }
+
+    /** 이미 확정된(SUCCESS/FAILED) 결제면 그 결과를 돌려준다. */
+    public Optional<PaymentExecutionResponse> findSettledResult(
+            Long partyId, String transactionUuid) {
+        Transaction transaction = getPaymentTransaction(transactionUuid);
+        transaction.validateOwner(partyId);
+
+        if (transaction.getStatus() != TransactionStatus.SUCCESS
+                && transaction.getStatus() != TransactionStatus.FAILED) {
+            return Optional.empty();
+        }
+        return Optional.of(settledResponse(transaction));
     }
 
     public String prepareRecovery(Long partyId, String transactionUuid) {
@@ -202,6 +221,14 @@ public class PaymentExecutionStateWriter {
         return merchantRepository
                 .findByParty_Id(partyId)
                 .orElseThrow(() -> new BusinessException(MerchantErrorCode.MERCHANT_NOT_FOUND));
+    }
+
+    /** 확정된 결제의 결과를 DB에 남은 값으로 만든다. 은행이 확정한 시각은 저장하지 않으므로 상태가 바뀐 시각을 넣는다. */
+    private PaymentExecutionResponse settledResponse(Transaction transaction) {
+        Merchant merchant = getMerchant(transaction.getToParty().getId());
+
+        return PaymentExecutionResponse.from(
+                transaction, merchant.getMerchantName(), transaction.getUpdatedAt());
     }
 
     private String makeApvNumber(Long id) {
