@@ -29,6 +29,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(propagation = Propagation.REQUIRES_NEW)
 public class CancelExecutionStateWriter {
 
+    private static final int RECOVERY_ALERT_ATTEMPTS = 10;
+
     private final TransactionRepository transactionRepository;
     private final MerchantRepository merchantRepository;
     private final PasswordEncoder passwordEncoder;
@@ -125,16 +127,17 @@ public class CancelExecutionStateWriter {
         log.warn("결제 실패 확정(FAILED). transactionUuid={}", transactionUuid);
     }
 
-    /** 복구했지만 은행이 아직 처리 중일 때 재조정 시도 횟수를 1 올린다. (cap 진행용) */
+    /** 조회했지만 결과를 확정하지 못했을 때 횟수를 1 올린다. 한도에 닿으면 사람에게 알리고, 상태는 그대로 두어 조회를 계속한다. */
     public void incrementRecoveryAttempt(String cancelTransactionUuid) {
-        Transaction cancelTx = getTransactionByUuid(cancelTransactionUuid);
-        cancelTx.incrementReconcileAttempt();
-    }
+        transactionRepository.incrementReconcileAttempt(cancelTransactionUuid);
 
-    /** 자동 복구 시도 한도를 소진한 취소를 EXPIRED 터미널로 닫는다. */
-    public void markExpired(String cancelTransactionUuid) {
-        Transaction cancelTx = getTransactionByUuid(cancelTransactionUuid);
-        cancelTx.markExpired();
+        int attempts = getTransactionByUuid(cancelTransactionUuid).getReconcileAttemptCount();
+        if (attempts == RECOVERY_ALERT_ATTEMPTS) {
+            log.error(
+                    "[ALERT] 취소 결과를 {}번 조회해도 확정하지 못함 - 수기 확인 필요. cancelUuid={}",
+                    attempts,
+                    cancelTransactionUuid);
+        }
     }
 
     public CancelExecutionPrepared prepareRecovery(Long merchantPartyId, Long transactionId) {
@@ -154,6 +157,7 @@ public class CancelExecutionStateWriter {
         if (bankStatus.status() == TransactionStatus.SUCCESS) {
             validateBankSuccessRecoveryResult(bankStatus);
             cancelTx.recoverSuccess(null, String.valueOf(bankStatus.bankTransactionId()));
+            cancelTx.assignApprovalNumber(makeApvNumber(cancelTx.getId()));
         }
 
         if (bankStatus.status() == TransactionStatus.FAILED) {
@@ -164,6 +168,21 @@ public class CancelExecutionStateWriter {
         // → 복구 미완. 다음 복구/sweep에서 재시도된다. (별도 분기 불필요)
 
         return PaymentCancelResponse.from(cancelTx, bankStatus.confirmedAt());
+    }
+
+    /**
+     * 은행에 기록이 없는 취소를 처리한다. 마지막으로 상태가 바뀐 시각(은행을 부르기 직전이거나 UNKNOWN이 된 때)이 waitedSince보다 앞이면 FAILED로
+     * 확정하고, 아니면 그대로 둔다.
+     */
+    public PaymentCancelResponse applyMissingAtBank(
+            String cancelTransactionUuid, LocalDateTime waitedSince) {
+        Transaction cancelTx = getTransactionByUuid(cancelTransactionUuid);
+
+        if (cancelTx.getUpdatedAt().isBefore(waitedSince)) {
+            cancelTx.recoverFailed();
+        }
+
+        return PaymentCancelResponse.from(cancelTx, null);
     }
 
     /** 내부 메소드 */

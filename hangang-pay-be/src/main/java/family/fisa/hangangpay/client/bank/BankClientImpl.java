@@ -53,6 +53,7 @@ public class BankClientImpl implements BankClient {
                     AccountErrorCode.BANK_ACCOUNT_NOT_FOUND);
 
     private final RestClient bankRestClient;
+    private final RestClient bankPaymentRestClient;
 
     @Override
     public BankAccountResponse createBankAccount(CreateBankAccountRequest request) {
@@ -132,17 +133,15 @@ public class BankClientImpl implements BankClient {
 
     @Override
     public BankTransactionStatusResponse getTransactionStatus(String transactionUuid) {
-        // 1. Bank 결제 상태 조회 (GET /api/v1/transactions/{uuid}/status)
+        // 1. Bank 결제 상태 조회. 오류를 바꾸지 않고 그대로 올려, 호출자가 '기록 없음'과 '답 없음'을 구분하게 한다.
         ApiResponse<BankTransactionStatusResponse> response =
-                callBank(
-                        () ->
-                                bankRestClient
-                                        .get()
-                                        .uri(
-                                                "/api/v1/transactions/{transactionUuid}/payment/status",
-                                                transactionUuid)
-                                        .retrieve()
-                                        .body(new ParameterizedTypeReference<>() {}));
+                bankPaymentRestClient
+                        .get()
+                        .uri(
+                                "/api/v1/transactions/{transactionUuid}/payment/status",
+                                transactionUuid)
+                        .retrieve()
+                        .body(new ParameterizedTypeReference<>() {});
 
         // 2. 응답에서 결과 추출
         return response.getResult();
@@ -229,8 +228,9 @@ public class BankClientImpl implements BankClient {
     public BankExchangeStatus getStatus(String transactionUuid) {
         log.info("bank 환전 상태 조회. transactionUuid={}", transactionUuid);
         try {
+            // 결제 복구와 같은 스케줄러 스레드에서 부르므로, 은행이 답하지 않아도 끝나게 제한 시간이 있는 쪽을 쓴다
             ApiResponse<BankTransactionStatusResponse> response =
-                    bankRestClient
+                    bankPaymentRestClient
                             .get()
                             .uri("/api/v1/transactions/{transactionUuid}/status", transactionUuid)
                             .retrieve()
@@ -248,17 +248,15 @@ public class BankClientImpl implements BankClient {
 
     @Override
     public PaymentResponse payment(PaymentRequest request) {
-        // 1. 은행에 결제 요청 (지갑 → 지갑 transfer)
+        // 1. 은행에 결제 요청 (지갑 → 지갑 transfer). 거절인지 결과를 모르는지는 호출자가 원래 오류로 판단한다.
         ApiResponse<PaymentResponse> response =
-                callBank(
-                        () ->
-                                bankRestClient
-                                        .post()
-                                        .uri("/api/v1/transactions/payment")
-                                        .contentType(MediaType.APPLICATION_JSON)
-                                        .body(request)
-                                        .retrieve()
-                                        .body(new ParameterizedTypeReference<>() {}));
+                bankPaymentRestClient
+                        .post()
+                        .uri("/api/v1/transactions/payment")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(request)
+                        .retrieve()
+                        .body(new ParameterizedTypeReference<>() {});
 
         // 2. 응답에서 결과 추출
         return response.getResult();
@@ -266,17 +264,15 @@ public class BankClientImpl implements BankClient {
 
     @Override
     public CancelResponse cancel(CancelRequest request) {
-        // 1. 은행에 결제 취소 요청 (역방향 transfer)
+        // 1. 은행에 결제 취소 요청 (역방향 transfer). 오류는 결제와 같이 그대로 올린다.
         ApiResponse<CancelResponse> response =
-                callBank(
-                        () ->
-                                bankRestClient
-                                        .post()
-                                        .uri("/api/v1/transactions/cancel")
-                                        .contentType(MediaType.APPLICATION_JSON)
-                                        .body(request)
-                                        .retrieve()
-                                        .body(new ParameterizedTypeReference<>() {}));
+                bankPaymentRestClient
+                        .post()
+                        .uri("/api/v1/transactions/cancel")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(request)
+                        .retrieve()
+                        .body(new ParameterizedTypeReference<>() {});
 
         // 2. 응답에서 결과 추출
         return response.getResult();

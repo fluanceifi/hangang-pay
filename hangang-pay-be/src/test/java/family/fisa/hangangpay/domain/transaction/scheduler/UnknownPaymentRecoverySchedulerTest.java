@@ -1,7 +1,6 @@
 package family.fisa.hangangpay.domain.transaction.scheduler;
 
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
@@ -10,13 +9,12 @@ import static org.mockito.Mockito.verify;
 
 import family.fisa.hangangpay.domain.party.entity.Party;
 import family.fisa.hangangpay.domain.party.entity.PartyType;
+import family.fisa.hangangpay.domain.transaction.dto.response.PaymentExecutionResponse;
 import family.fisa.hangangpay.domain.transaction.entity.Transaction;
 import family.fisa.hangangpay.domain.transaction.entity.TransactionStatus;
 import family.fisa.hangangpay.domain.transaction.entity.TransactionType;
 import family.fisa.hangangpay.domain.transaction.repository.TransactionRepository;
 import family.fisa.hangangpay.domain.transaction.service.TransactionCommandService;
-import family.fisa.hangangpay.domain.transaction.service.cancel.CancelExecutionStateWriter;
-import family.fisa.hangangpay.domain.transaction.service.payment.PaymentExecutionStateWriter;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
@@ -39,8 +37,6 @@ class UnknownPaymentRecoverySchedulerTest {
 
     @Mock private TransactionRepository transactionRepository;
     @Mock private TransactionCommandService transactionCommandService;
-    @Mock private PaymentExecutionStateWriter paymentExecutionStateWriter;
-    @Mock private CancelExecutionStateWriter cancelExecutionStateWriter;
 
     @InjectMocks private UnknownPaymentRecoveryScheduler scheduler;
 
@@ -92,44 +88,18 @@ class UnknownPaymentRecoverySchedulerTest {
     }
 
     @Test
-    @DisplayName("결제: 오래된 PROCESSING은 복구하고, 포기 대상은 EXPIRED로 닫는다")
-    void resolveUnknownPayments_recoversStaleAndExpiresAbandoned() {
+    @DisplayName("결제: 오래된 PROCESSING도 복구한다")
+    void resolveUnknownPayments_recoversStaleProcessing() {
         given(transactionRepository.findAllUnknownByType(TransactionType.PAYMENT))
                 .willReturn(List.of());
-        given(
-                        transactionRepository.findStaleProcessingByType(
-                                eq(TransactionType.PAYMENT), any(), anyInt()))
+        given(transactionRepository.findStaleProcessingByType(eq(TransactionType.PAYMENT), any()))
                 .willReturn(List.of(staleProcessingPayment()));
-        given(
-                        transactionRepository.findAbandonedProcessingByType(
-                                eq(TransactionType.PAYMENT), any(), anyInt()))
-                .willReturn(List.of(abandonedProcessingPayment()));
+        given(transactionCommandService.recoverPayment(USER_PARTY_ID, PAYMENT_UUID))
+                .willReturn(PaymentExecutionResponse.from(paymentTransaction(), null, null));
 
         scheduler.resolveUnknownPayments();
 
-        // 오래된 PROCESSING은 복구 시도
         verify(transactionCommandService).recoverPayment(USER_PARTY_ID, PAYMENT_UUID);
-        // 포기 대상은 EXPIRED 터미널로 닫아 다음 주기 sweep·재알림에서 제외한다
-        verify(paymentExecutionStateWriter).markExpired(PAYMENT_UUID);
-    }
-
-    @Test
-    @DisplayName("취소: 포기 대상은 EXPIRED로 닫는다")
-    void resolveUnknownCancels_expiresAbandoned() {
-        given(transactionRepository.findAllUnknownByType(TransactionType.CANCEL))
-                .willReturn(List.of());
-        given(
-                        transactionRepository.findStaleProcessingByType(
-                                eq(TransactionType.CANCEL), any(), anyInt()))
-                .willReturn(List.of());
-        given(
-                        transactionRepository.findAbandonedProcessingByType(
-                                eq(TransactionType.CANCEL), any(), anyInt()))
-                .willReturn(List.of(cancelTransaction(TransactionStatus.PROCESSING, 10)));
-
-        scheduler.resolveUnknownCancels();
-
-        verify(cancelExecutionStateWriter).markExpired(CANCEL_UUID);
     }
 
     // ===== 픽스처 =====
@@ -172,19 +142,6 @@ class UnknownPaymentRecoverySchedulerTest {
                 .status(TransactionStatus.PROCESSING)
                 .fromParty(userParty)
                 .amount(new BigDecimal("10000"))
-                .build();
-    }
-
-    private Transaction abandonedProcessingPayment() {
-        Party userParty = Party.builder().id(USER_PARTY_ID).partyType(PartyType.USER).build();
-        return Transaction.builder()
-                .id(PAYMENT_ID)
-                .transactionUuid(PAYMENT_UUID)
-                .transactionType(TransactionType.PAYMENT)
-                .status(TransactionStatus.PROCESSING)
-                .fromParty(userParty)
-                .amount(new BigDecimal("10000"))
-                .reconcileAttemptCount(10)
                 .build();
     }
 }

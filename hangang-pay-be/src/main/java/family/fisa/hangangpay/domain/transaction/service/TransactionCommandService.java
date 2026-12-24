@@ -35,7 +35,6 @@ import family.fisa.hangangpay.global.exception.BusinessException;
 import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
@@ -44,7 +43,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientResponseException;
 
 @Slf4j
@@ -53,8 +51,11 @@ import org.springframework.web.client.RestClientResponseException;
 public class TransactionCommandService {
     private static final long PAYMENT_INTENT_TTL_MINUTES = 10L;
     private static final long BANK_RETRY_DELAY_MILLIS = 200L;
-    private static final Set<String> RETRYABLE_BANK_CODES =
-            Set.of("TRANSACTION_DUPLICATE_PROCESSING");
+
+    /** 은행에 기록이 없어도 이 시간까지는 실패로 확정하지 않는다. 은행이 요청을 아직 처리하고 있을 수 있다. */
+    private static final long BANK_RECORD_WAIT_MINUTES = 5L;
+
+    private static final String BANK_RECORD_NOT_FOUND = "TRANSACTION_NOT_FOUND";
     private static final Map<String, BaseErrorCode> BANK_FAIL_CODE_MAP =
             Map.of(
                     "TRANSACTION_INSUFFICIENT_BALANCE",
@@ -229,8 +230,15 @@ public class TransactionCommandService {
         // 1. 복구 대상 검증 + 복구용 uuid 확보 (UNKNOWN / PROCESSING)
         String recoveryUuid = paymentExecutionStateWriter.prepareRecovery(partyId, transactionUuid);
 
-        // 2. Bank 조회로 결과 확정 (404은 은행 미도달로 간주 -> FAILED 처리)
-        PaymentExecutionResponse response = resolvePaymentRecovery(recoveryUuid);
+        // 2. Bank 조회로 결과 확정
+        PaymentExecutionResponse response;
+        try {
+            response = resolvePaymentRecovery(recoveryUuid);
+        } catch (RuntimeException e) {
+            // 은행이 답하지 않았거나 답이 올바르지 않다 → 시도 횟수만 올리고 다음 주기에 다시 조회한다
+            paymentExecutionStateWriter.incrementRecoveryAttempt(recoveryUuid);
+            throw e;
+        }
 
         // 3. 종단으로 끝났다면, Redis 멱등 record도 정리한다. -> 고아 상태인 PROCESSING 청소
         if (response.status() == TransactionStatus.SUCCESS) {
@@ -238,7 +246,7 @@ public class TransactionCommandService {
         } else if (response.status() == TransactionStatus.FAILED) {
             paymentIdempotencyStore.failExecution(recoveryUuid);
         } else {
-            // 은행이 아직 처리 중 → 시도 횟수만 올리고 다음 주기 재시도 (cap 도달 시 sweep 제외)
+            // 아직 결과를 모른다 → 시도 횟수만 올리고 다음 주기에 다시 조회한다
             paymentExecutionStateWriter.incrementRecoveryAttempt(recoveryUuid);
         }
 
@@ -256,16 +264,13 @@ public class TransactionCommandService {
                     bankClient.getTransactionStatus(recoveryUuid);
             return paymentExecutionStateWriter.applyRecoveryResult(recoveryUuid, bankStatus);
         } catch (RestClientResponseException e) {
-            // 2. 404가 아니면 (5xx 등) 일시적 오류 같은 경우 다시 던져서 다음 sweep에 재시도한다.
-            if (!e.getStatusCode().isSameCodeAs(HttpStatus.NOT_FOUND)) {
+            // 2. '기록 없음'이 아니면 (5xx 등) 다시 던져서 다음 sweep에 재시도한다.
+            if (!isMissingAtBank(e)) {
                 throw e;
             }
-            // 3. 404는 은행 DB 원장에 기록자체가 없다. -> 은행 도달전 사망했다는 의미로 FAILED 확정 (플랫폼의 책임)
-            // applyRecoveryResult의 FIALED 처리를 그대로 재사용하기 위해 FAILED status 합성
-            BankTransactionStatusResponse asFailed =
-                    BankTransactionStatusResponse.failed(recoveryUuid);
-
-            return paymentExecutionStateWriter.applyRecoveryResult(recoveryUuid, asFailed);
+            // 3. 은행 DB 원장에 기록 자체가 없다. 충분히 기다린 뒤에만 은행에 도달하지 못했다고 보고 FAILED로 확정한다.
+            return paymentExecutionStateWriter.applyMissingAtBank(
+                    recoveryUuid, LocalDateTime.now().minusMinutes(BANK_RECORD_WAIT_MINUTES));
         }
     }
 
@@ -338,8 +343,15 @@ public class TransactionCommandService {
                 cancelExecutionStateWriter.prepareRecovery(merchantPartyId, transactionId);
         String cancelUuid = prepared.cancelTransactionUuid();
 
-        // Bank 조회로 결과 확정 (404 → FAILED)
-        PaymentCancelResponse response = resolveCancelRecovery(cancelUuid);
+        // Bank 조회로 결과 확정
+        PaymentCancelResponse response;
+        try {
+            response = resolveCancelRecovery(cancelUuid);
+        } catch (RuntimeException e) {
+            // 은행이 답하지 않았거나 답이 올바르지 않다 → 시도 횟수만 올리고 다음 주기에 다시 조회한다
+            cancelExecutionStateWriter.incrementRecoveryAttempt(cancelUuid);
+            throw e;
+        }
 
         // 종단으로 끝났으면 Redis 멱등 record 정리
         if (response.status() == TransactionStatus.SUCCESS) {
@@ -347,7 +359,7 @@ public class TransactionCommandService {
         } else if (response.status() == TransactionStatus.FAILED) {
             cancelIdempotencyStore.failCancel(prepared.originalTransactionUuid());
         } else {
-            // 은행이 아직 처리 중 → 시도 횟수만 올림
+            // 아직 결과를 모른다 → 시도 횟수만 올리고 다음 주기에 다시 조회한다
             cancelExecutionStateWriter.incrementRecoveryAttempt(cancelUuid);
         }
 
@@ -364,15 +376,13 @@ public class TransactionCommandService {
             BankTransactionStatusResponse bankStatus = bankClient.getTransactionStatus(cancelUuid);
             return cancelExecutionStateWriter.applyRecoveryResult(cancelUuid, bankStatus);
         } catch (RestClientResponseException e) {
-            // 2. 404가 아니면 (5xx 등) 일시적 오류 같은 경우 다시 던져서 다음 sweep에 재시도한다.
-            if (!e.getStatusCode().isSameCodeAs(HttpStatus.NOT_FOUND)) {
+            // 2. '기록 없음'이 아니면 (5xx 등) 다시 던져서 다음 sweep에 재시도한다.
+            if (!isMissingAtBank(e)) {
                 throw e;
             }
-            // 3. 404는 은행 DB 원장에 기록자체가 없다. -> 은행 도달전 사망했다는 의미로 FAILED 확정 (플랫폼의 책임)
-            // applyRecoveryResult의 FAILED 처리를 그대로 재사용하기 위해 FAILED status 합성
-            BankTransactionStatusResponse asFailed =
-                    BankTransactionStatusResponse.failed(cancelUuid);
-            return cancelExecutionStateWriter.applyRecoveryResult(cancelUuid, asFailed);
+            // 3. 은행 DB 원장에 기록 자체가 없다. 충분히 기다린 뒤에만 은행에 도달하지 못했다고 보고 FAILED로 확정한다.
+            return cancelExecutionStateWriter.applyMissingAtBank(
+                    cancelUuid, LocalDateTime.now().minusMinutes(BANK_RECORD_WAIT_MINUTES));
         }
     }
 
@@ -414,14 +424,13 @@ public class TransactionCommandService {
         try {
             return BankOutcome.success(bankCall.get()); // Supplier 로 제네릭하게 호출
         } catch (RuntimeException first) {
-            if (!isRetryable(first)) {
+            Optional<String> refusalCode = findRefusalCode(first);
+            if (refusalCode.isPresent()) {
+                // 비지니스 로직상 불가능한 것들은 FAILED 처리 (ex: 잔액부족)
                 return BankOutcome.failed(
-                        resolveErrorCode(
-                                first,
-                                failCodeMap,
-                                fallbackCode)); // 비지니스 로직상 불가능한 것들은 FAILED 처리 (ex: 잔액부족)
+                        failCodeMap.getOrDefault(refusalCode.get(), fallbackCode));
             }
-            log.warn("Bank 호출 일시적 오류, 1회 재시도. reason={}", first.getMessage());
+            log.warn("Bank 호출 결과를 알 수 없음, 1회 재시도. reason={}", first.getMessage());
 
             // 2. 백오프 대기 중 인터럽트되면 재시도 포기하고 UNKNOWN (스케줄러가 정산)
             if (!sleepBeforeRetry()) {
@@ -434,58 +443,35 @@ public class TransactionCommandService {
         try {
             return BankOutcome.success(bankCall.get());
         } catch (RuntimeException retry) {
-            if (isRetryable(retry)) {
-                return BankOutcome.unknown(); // 여전히 불확실한 것들은 UNKNOWN 처리 후 스케줄러에게 위임
-            }
-            return BankOutcome.failed(
-                    resolveErrorCode(
-                            retry, failCodeMap, fallbackCode)); // 재시도 중 종단 실패로 확정 (보상의 보상을 하지않기 위함)
+            // 재시도 중 거절되면 FAILED로 확정하고, 여전히 불확실한 것들은 UNKNOWN 처리 후 스케줄러에게 위임
+            return findRefusalCode(retry)
+                    .map(
+                            code ->
+                                    BankOutcome.<T>failed(
+                                            failCodeMap.getOrDefault(code, fallbackCode)))
+                    .orElseGet(BankOutcome::unknown);
         }
     }
 
     /**
-     * Bank에서 재시도 할만한 비지니스 예외는 TRANSACTION_DUPLICATE_PROCESSING 뿐이다. 이외에는 모두 FAILED로 보면 된다.
+     * 은행이 거절로 확정한 응답이면 은행의 오류 코드를, 결과를 알 수 없는 응답이면 빈 값을 돌려준다.
      *
-     * <p>TRANSACTION_DUPLICATE_PROCESSING 409 일시적 → 재시도 TRANSACTION_ALREADY_FAILED 422 종단
-     * TRANSACTION_INSUFFICIENT_BALANCE 400 종단 TRANSACTION_NOT_FOUND 404 종단 EXCHANGE_CONTRACT_FAILED
-     * 502 종단인데 5xx ️ BLOCKCHAIN_LEDGER_NOT_FOUND 500 종단인데 5xx ️
+     * <p>은행의 오류 코드가 담긴 4xx만 거절로 본다. 409는 앞선 요청을 아직 처리 중이라는 뜻이라 뺀다. 5xx, 시간 초과, 끊긴 연결, 읽을 수 없는 응답은
+     * 은행이 이미 처리했을 수도 있어, 실패로 확정하면 돈은 빠졌는데 결제는 실패로 남는다.
      */
-    private boolean isRetryable(RuntimeException exception) {
-        /** 네트워크 I/O를 하는 도중 생기는 예외 */
-        if (exception instanceof ResourceAccessException) {
-            return true;
+    private Optional<String> findRefusalCode(RuntimeException exception) {
+        if (exception instanceof RestClientResponseException response
+                && response.getStatusCode().is4xxClientError()
+                && !response.getStatusCode().isSameCodeAs(HttpStatus.CONFLICT)) {
+            return parseBankErrorCode(response);
         }
-
-        /** bankClient가 호출하는 예외 */
-        if (exception instanceof RestClientResponseException rcre) {
-            // 1. bankClient 응답 코드 확인 (5xx같은 코드 거르기)
-            Optional<String> code = parseBankErrorCode(rcre);
-
-            // 2. 재시도 할만한 비지니스 예외 확인
-            if (code.isPresent()) {
-                return RETRYABLE_BANK_CODES.contains(code.get());
-            }
-            // 3. code를 못읽으면 순수 5xx, 409만 재시도한다.
-            return rcre.getStatusCode().is5xxServerError()
-                    || rcre.getStatusCode().isSameCodeAs(HttpStatus.CONFLICT);
-        }
-
-        return false;
+        return Optional.empty();
     }
 
-    /** 종단 실패의 정규화 코드 결정. */
-    private BaseErrorCode resolveErrorCode(
-            RuntimeException ex,
-            Map<String, BaseErrorCode> failCodeMap,
-            BaseErrorCode fallbackCode) {
-        if (ex instanceof BusinessException be) {
-            return be.getCode();
-        }
-        if (ex instanceof RestClientResponseException rcre) {
-            String bankCode = parseBankErrorCode(rcre).orElse(null);
-            return failCodeMap.getOrDefault(bankCode, fallbackCode);
-        }
-        return fallbackCode;
+    /** 은행 앞의 프록시가 보낸 404와 구분하려고 은행의 오류 코드까지 확인한다. */
+    private boolean isMissingAtBank(RestClientResponseException exception) {
+        return exception.getStatusCode().isSameCodeAs(HttpStatus.NOT_FOUND)
+                && parseBankErrorCode(exception).filter(BANK_RECORD_NOT_FOUND::equals).isPresent();
     }
 
     private Optional<String> parseBankErrorCode(RestClientResponseException rcre) {

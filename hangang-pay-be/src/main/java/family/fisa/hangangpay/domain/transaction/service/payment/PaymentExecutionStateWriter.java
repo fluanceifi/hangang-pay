@@ -28,6 +28,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(propagation = Propagation.REQUIRES_NEW)
 public class PaymentExecutionStateWriter {
 
+    private static final int RECOVERY_ALERT_ATTEMPTS = 10;
+
     private final TransactionRepository transactionRepository;
     private final UserRepository userRepository;
     private final MerchantRepository merchantRepository;
@@ -118,16 +120,17 @@ public class PaymentExecutionStateWriter {
         log.warn("결제 실패 확정(FAILED). transactionUuid={}", transactionUuid);
     }
 
-    /** 복구했지만 은행이 아직 처리 중일 때 재조정 시도 횟수를 1 올린다. (cap 진행용) */
+    /** 조회했지만 결과를 확정하지 못했을 때 횟수를 1 올린다. 한도에 닿으면 사람에게 알리고, 상태는 그대로 두어 조회를 계속한다. */
     public void incrementRecoveryAttempt(String transactionUuid) {
-        Transaction transaction = getPaymentTransaction(transactionUuid);
-        transaction.incrementReconcileAttempt();
-    }
+        transactionRepository.incrementReconcileAttempt(transactionUuid);
 
-    /** 자동 복구 시도 한도를 소진한 결제를 EXPIRED 터미널로 닫는다. */
-    public void markExpired(String transactionUuid) {
-        Transaction transaction = getPaymentTransaction(transactionUuid);
-        transaction.markExpired();
+        int attempts = getPaymentTransaction(transactionUuid).getReconcileAttemptCount();
+        if (attempts == RECOVERY_ALERT_ATTEMPTS) {
+            log.error(
+                    "[ALERT] 결제 결과를 {}번 조회해도 확정하지 못함 - 수기 확인 필요. transactionUuid={}",
+                    attempts,
+                    transactionUuid);
+        }
     }
 
     public String prepareRecovery(Long partyId, String transactionUuid) {
@@ -149,6 +152,7 @@ public class PaymentExecutionStateWriter {
         if (bankStatus.status() == TransactionStatus.SUCCESS) {
             validateBankSuccessRecoveryResult(bankStatus);
             transaction.recoverSuccess(null, String.valueOf(bankStatus.bankTransactionId()));
+            transaction.assignApprovalNumber(makeApvNumber(transaction.getId()));
         }
 
         if (bankStatus.status() == TransactionStatus.FAILED) {
@@ -162,6 +166,23 @@ public class PaymentExecutionStateWriter {
 
         return PaymentExecutionResponse.from(
                 transaction, merchant.getMerchantName(), bankStatus.confirmedAt());
+    }
+
+    /**
+     * 은행에 기록이 없는 결제를 처리한다. 마지막으로 상태가 바뀐 시각(은행을 부르기 직전이거나 UNKNOWN이 된 때)이 waitedSince보다 앞이면 FAILED로
+     * 확정하고, 아니면 그대로 둔다.
+     */
+    public PaymentExecutionResponse applyMissingAtBank(
+            String transactionUuid, LocalDateTime waitedSince) {
+        Transaction transaction = getPaymentTransaction(transactionUuid);
+
+        if (transaction.getUpdatedAt().isBefore(waitedSince)) {
+            transaction.recoverFailed();
+        }
+
+        Merchant merchant = getMerchant(transaction.getToParty().getId());
+
+        return PaymentExecutionResponse.from(transaction, merchant.getMerchantName(), null);
     }
 
     /** 내부 메소드 */

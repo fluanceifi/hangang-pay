@@ -89,13 +89,11 @@ public interface TransactionRepository {
             LocalDateTime startInclusive,
             LocalDateTime endExclusive);
 
-    /** 복구 대상 - 오래된 PROCESSING, 시도 한도 미만 */
-    List<Transaction> findStaleProcessingByType(
-            TransactionType type, LocalDateTime threshold, int maxAttempts);
+    /** 복구 대상 - 오래된 PROCESSING */
+    List<Transaction> findStaleProcessingByType(TransactionType type, LocalDateTime threshold);
 
-    /** 포기 대상 - 오래된 PROCESSING, 시도 횟수 정확히 한도(원샷 알림용) */
-    List<Transaction> findAbandonedProcessingByType(
-            TransactionType type, LocalDateTime threshold, int maxAttempts);
+    /** 복구 조회 횟수 1 증가 - updatedAt은 그대로 둔다 */
+    void incrementReconcileAttempt(String transactionUuid);
 
     /** 환전 reconcile 대상 - UNKNOWN(즉시) + PROCESSING(threshold 이전, 라이브 제외), 시도 한도 미만 */
     List<Transaction> findExchangeReconcileTargets(int maxRetry, LocalDateTime threshold);

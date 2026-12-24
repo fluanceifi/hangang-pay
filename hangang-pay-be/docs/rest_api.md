@@ -71,7 +71,9 @@ sequenceDiagram
 | `UNKNOWN` | `200` | `result.status = UNKNOWN` | 은행 처리 확정 불가. 복구 API(결제 `PAY-004` · 취소 `MERCHANT-004-R`)와 스케줄러가 이후 정산 |
 | `FAILED` | `4xx` | `BusinessException` 에러 응답(`isSuccess=false`) | 은행이 결정적으로 거부. 성공 응답이 아니라 에러로 내려간다 |
 
-Bank 호출은 일시적 오류(연결/타임아웃, `5xx`, `409 DUPLICATE_PROCESSING`)에 한해 짧은 지연 후 **1회 동기 재시도**한다. 재시도 후에도 미해결이면 `UNKNOWN`으로 저장하고 복구 경로에 위임한다. 결정적 실패(`4xx` 등)는 재시도 없이 즉시 `FAILED`로 확정하고 정규화된 에러 코드를 던진다. Bank가 `transactionUuid`로 멱등 처리하므로 재시도가 이중 결제를 일으키지 않는다.
+Bank 오류 코드가 담긴 `4xx`(`409` 제외)만 결정적 실패로 보고, 재시도 없이 즉시 `FAILED`로 확정해 정규화된 에러 코드를 던진다. 그 밖의 응답(연결 끊김, 타임아웃, `5xx`, `409 DUPLICATE_PROCESSING`, 읽을 수 없는 응답)은 은행이 이미 처리했을 수도 있으므로, 짧은 지연 후 같은 `transactionUuid`로 **1회 동기 재시도**한다. 재시도 후에도 미해결이면 `UNKNOWN`으로 저장하고 복구 경로에 위임한다. Bank가 `transactionUuid`로 멱등 처리하므로 재시도가 이중 결제를 일으키지 않는다.
+
+결제, 취소, 상태 조회의 Bank 호출은 연결 2초, 응답 5초로 제한한다(`bank.payment.connect-timeout`, `bank.payment.read-timeout`). 두 번 모두 시간을 다 써도 Redis 잠금(30초)이 풀리기 전에 끝난다.
 
 FAILED 시 내려가는 정규화 에러 코드:
 
@@ -96,10 +98,10 @@ FAILED 시 내려가는 정규화 에러 코드:
 
 - **응답은 항상 `200`**이며 `result.status`로 결과를 전달한다. 실행(`execute`)과 달리 `FAILED`여도 예외(`4xx`)가 아니라 상태값으로 내려간다.
 - 정상 조회: 은행 상태(`SUCCESS`/`FAILED`/`PROCESSING`)를 그대로 반영한다.
-- 은행 `404`(원장에 기록 없음 = 은행 도달 전 중단, 플랫폼 책임): `FAILED`로 확정한다.
-- 은행 `5xx` 등 일시 오류: 확정하지 않고 다음 복구 주기에 재시도한다.
-- 종단 확정 시 Redis 멱등 레코드를 정리한다(`SUCCESS`→완료 스냅샷, `FAILED`→실패 마킹). 아직 `PROCESSING`이면 `reconcile_attempt_count`만 올린다(예산 10회).
-- 스케줄러가 매분 `UNKNOWN` 전체와 5분 이상 정체된 `PROCESSING`을 같은 복구 경로로 자동 수행하며, 예산을 소진하면 `EXPIRED`로 종료하고 alert를 남긴다.
+- 은행 `404 TRANSACTION_NOT_FOUND`(원장에 기록 없음): 마지막으로 상태가 바뀐 뒤 5분이 지났으면 은행에 도달하지 못한 것으로 보고 `FAILED`로 확정한다. 그 전에는 은행이 아직 처리 중일 수 있어 그대로 둔다.
+- 은행 `5xx`, 타임아웃, 은행 오류 코드가 없는 `404`: 확정하지 않고 다음 복구 주기에 재시도한다.
+- 종단 확정 시 Redis 멱등 레코드를 정리한다(`SUCCESS`→완료 스냅샷, `FAILED`→실패 마킹). 확정하지 못했으면 `reconcile_attempt_count`만 올린다.
+- 스케줄러가 매분 `UNKNOWN` 전체와 5분 이상 정체된 `PROCESSING`을 같은 복구 경로로 자동 수행한다. 10회 조회해도 확정하지 못하면 alert를 한 번 남기고 조회를 계속한다. 은행에서 출금된 결제를 놓칠 수 있으므로 `EXPIRED`로 닫지 않는다.
 
 ## Settlement and Exchange
 
