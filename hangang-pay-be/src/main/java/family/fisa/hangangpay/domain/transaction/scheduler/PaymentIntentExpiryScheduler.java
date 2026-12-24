@@ -1,6 +1,6 @@
 package family.fisa.hangangpay.domain.transaction.scheduler;
 
-import family.fisa.hangangpay.domain.transaction.repository.TransactionRepository;
+import family.fisa.hangangpay.domain.transaction.service.payment.PaymentExecutionStateWriter;
 import java.time.LocalDateTime;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -16,7 +16,7 @@ public class PaymentIntentExpiryScheduler {
 
     private static final int INTENT_TTL_MINUTES = 10;
 
-    private final TransactionRepository transactionRepository;
+    private final PaymentExecutionStateWriter paymentExecutionStateWriter;
 
     /** TTL 지난 PENDING intent를 EXPIRED 처리 */
     @Scheduled(cron = "0 */5 * * * *")
@@ -24,7 +24,7 @@ public class PaymentIntentExpiryScheduler {
     public void expireStaleIntents() {
         LocalDateTime now = LocalDateTime.now();
         int expired =
-                transactionRepository.expireStalePendingPaymentIntents(
+                paymentExecutionStateWriter.expireStaleIntents(
                         now.minusMinutes(INTENT_TTL_MINUTES), now);
 
         if (expired > 0) {

@@ -86,7 +86,7 @@ public class ExchangeStateWriter {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public TransactionStatus claimForExecution(String uuid) {
-        int affected = transactionRepository.claimForExecution(uuid);
+        int affected = transactionRepository.claimForExecution(uuid, LocalDateTime.now());
         if (affected == 1) {
             return TransactionStatus.PROCESSING;
         }

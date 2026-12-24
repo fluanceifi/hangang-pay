@@ -3,6 +3,7 @@ package family.fisa.hangangpay.domain.transaction.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -156,6 +157,42 @@ class PaymentExecutionStateWriterTest {
     }
 
     @Test
+    @DisplayName("PENDING 결제를 선점하면 은행 요청에 쓸 값을 반환한다")
+    void prepareExecution_claimsPendingPayment() {
+        Transaction transaction = paymentTransaction(TransactionStatus.PENDING);
+
+        givenExecutionBase(transaction);
+        givenNewRequest();
+        given(transactionRepository.claimForExecution(eq(TRANSACTION_UUID), any())).willReturn(1);
+
+        PaymentExecutionPreparationResult result =
+                paymentExecutionStateWriter.prepareExecution(
+                        USER_ID, USER_PARTY_ID, TRANSACTION_UUID, "123456");
+
+        assertThat(result.hasSnapshot()).isFalse();
+        assertThat(result.prepared().transactionUuid()).isEqualTo(TRANSACTION_UUID);
+        assertThat(result.prepared().fromWalletAddress()).isEqualTo("0x-user");
+        assertThat(result.prepared().toWalletAddress()).isEqualTo("0x-merchant");
+    }
+
+    @Test
+    @DisplayName("선점하지 못하면(그 사이 만료 등) INVALID_PAYMENT_STATUS로 멈춘다")
+    void prepareExecution_stopsWhenClaimFails() {
+        Transaction transaction = paymentTransaction(TransactionStatus.PENDING);
+
+        givenExecutionBase(transaction);
+        givenNewRequest();
+        given(transactionRepository.claimForExecution(eq(TRANSACTION_UUID), any())).willReturn(0);
+
+        assertThatThrownBy(
+                        () ->
+                                paymentExecutionStateWriter.prepareExecution(
+                                        USER_ID, USER_PARTY_ID, TRANSACTION_UUID, "123456"))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("code", TransactionErrorCode.INVALID_PAYMENT_STATUS);
+    }
+
+    @Test
     @DisplayName("복구 준비 시 소유권과 복구 가능 상태를 검증하고 Bank 조회용 UUID를 반환한다")
     void prepareRecovery_validatesAndReturnsTransactionUuid() {
         Transaction transaction = paymentTransaction(TransactionStatus.UNKNOWN);
@@ -268,6 +305,13 @@ class PaymentExecutionStateWriterTest {
         given(passwordEncoder.matches("123456", "pin-hash")).willReturn(true);
         given(paymentRequestHashGenerator.generatePaymentExecuteHash(transaction))
                 .willReturn(REQUEST_HASH);
+    }
+
+    private void givenNewRequest() {
+        given(
+                        paymentIdempotencyStore.beginExecution(
+                                TRANSACTION_UUID, REQUEST_HASH, TRANSACTION_ID))
+                .willReturn(PaymentIdempotencyDecision.newRequest());
     }
 
     private void givenRecoveryApplyBase(Transaction transaction) {

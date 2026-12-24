@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -201,7 +202,7 @@ class ExchangeStateWriterTest {
         @Test
         @DisplayName("CAS 1행 선점 성공 -> PROCESSING 반환 (현재 상태 재조회 안 함)")
         void 선점_성공() {
-            when(transactionRepository.claimForExecution(UUID)).thenReturn(1);
+            when(transactionRepository.claimForExecution(eq(UUID), any())).thenReturn(1);
 
             TransactionStatus status = stateWriter.claimForExecution(UUID);
 
@@ -212,7 +213,7 @@ class ExchangeStateWriterTest {
         @Test
         @DisplayName("CAS 0행(이미 SUCCESS) -> 현재 상태 반환")
         void 이미_종단() {
-            when(transactionRepository.claimForExecution(UUID)).thenReturn(0);
+            when(transactionRepository.claimForExecution(eq(UUID), any())).thenReturn(0);
             when(transactionRepository.findByTransactionUuid(UUID))
                     .thenReturn(Optional.of(exchange(TransactionStatus.SUCCESS)));
 
@@ -224,7 +225,7 @@ class ExchangeStateWriterTest {
         @Test
         @DisplayName("CAS 0행 + tx 없음 -> EXCHANGE_NOT_FOUND")
         void tx_없음() {
-            when(transactionRepository.claimForExecution(UUID)).thenReturn(0);
+            when(transactionRepository.claimForExecution(eq(UUID), any())).thenReturn(0);
             when(transactionRepository.findByTransactionUuid(UUID)).thenReturn(Optional.empty());
 
             assertThatThrownBy(() -> stateWriter.claimForExecution(UUID))

@@ -72,10 +72,18 @@ public class PaymentExecutionStateWriter {
 
         paymentRateLimiter.checkBankOutboundRateLimit();
 
-        transaction.markProcessing();
+        // 상태를 확인한 뒤 만료 배치가 먼저 끝났을 수 있다. PENDING일 때만 바꾸고, 바뀐 행이 없으면 은행을 부르지 않는다.
+        if (transactionRepository.claimForExecution(transactionUuid, LocalDateTime.now()) == 0) {
+            throw new BusinessException(TransactionErrorCode.INVALID_PAYMENT_STATUS);
+        }
 
         return PaymentExecutionPreparationResult.prepared(
                 PaymentExecutionPrepared.from(transaction, requestHash));
+    }
+
+    /** TTL 지난 PENDING 결제 intent를 한 번에 EXPIRED로 닫는다. 그 사이 실행이 시작된 결제는 조건에서 빠진다. */
+    public int expireStaleIntents(LocalDateTime threshold, LocalDateTime now) {
+        return transactionRepository.expireStalePendingPaymentIntents(threshold, now);
     }
 
     public PaymentExecutionResponse markUnknown(String transactionUuid) {
