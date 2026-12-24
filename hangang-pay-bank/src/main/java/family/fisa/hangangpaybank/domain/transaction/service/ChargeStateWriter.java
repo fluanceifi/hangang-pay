@@ -120,11 +120,11 @@ public class ChargeStateWriter {
     /** charge 전용 상태 반영. 동기 blockchain 호출과 기존 응답 계약을 유지한다. */
     @Transactional
     public ChargeResponse executeCharge(ChargeRequest request, Long ledgerId) {
-        // 잔액 다시 확인
+        // 환전과 같은 순서(wallet → account)로 잠그고 잔액 다시 확인
+        BankWallet bankWallet = findBankWalletWithLock(request.walletAddress());
         BankAccount bankAccount =
                 findBankAccountWithLock(request.institutionId(), request.accountNumber());
         ensureSufficientBalance(bankAccount.getBalance(), request.amount());
-        BankWallet bankWallet = findBankWalletWithLock(request.walletAddress());
 
         BigDecimal newAccountBalance = bankAccount.getBalance().subtract(request.amount());
         BigDecimal newWalletBalance = bankWallet.getBalance().add(request.mintAmount());

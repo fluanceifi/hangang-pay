@@ -22,6 +22,10 @@ Table bank_account {
   owner_name varchar(50) [note: '예금주명']
   created_at datetime [not null, note: '생성 시각']
   updated_at datetime [not null, note: '수정 시각']
+
+  indexes {
+    (institution_id, account_number) [note: '충전과 환전이 그 계좌만 잠그게 하는 인덱스']
+  }
 }
 
 Table account_ledger {

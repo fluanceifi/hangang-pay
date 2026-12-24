@@ -10,7 +10,12 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 @Entity
-@Table(name = "bank_account")
+@Table(
+        name = "bank_account",
+        indexes =
+                @Index(
+                        name = "idx_bank_account_institution_id_account_number",
+                        columnList = "institution_id, account_number"))
 @Getter
 @Builder
 @AllArgsConstructor
