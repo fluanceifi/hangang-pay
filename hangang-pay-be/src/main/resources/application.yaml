@@ -1,6 +1,8 @@
 spring:
   application:
     name: hangang-pay
+  jpa:
+    open-in-view: false # 켜면 은행을 기다리는 동안에도 요청이 DB 커넥션을 잡고 있다. 모든 환경에서 끈다
 
 # Swagger (SpringDoc) : /swagger-ui/index.html
 springdoc:
