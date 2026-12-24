@@ -35,6 +35,9 @@ public class PaymentFixture {
 
     public record Payer(Long userId, Long partyId, Long merchantPartyId) {}
 
+    public record Cancelled(
+            String transactionUuid, String prevTransactionUuid, BigDecimal amount) {}
+
     public Payer savePayer() {
         return transactionTemplate.execute(
                 status -> {
@@ -90,7 +93,7 @@ public class PaymentFixture {
         return uuid;
     }
 
-    /** changedAt에 이 상태가 된 취소를 저장한다. */
+    /** changedAt에 이 상태가 된 전액 취소를 저장한다. */
     public String saveCancel(
             String originalUuid, TransactionStatus status, LocalDateTime changedAt) {
         String uuid = UUID.randomUUID().toString();
@@ -98,7 +101,8 @@ public class PaymentFixture {
                 ignored -> {
                     Transaction original =
                             entityManager.find(Transaction.class, transactionId(originalUuid));
-                    entityManager.persist(original.createCancel(uuid));
+                    entityManager.persist(
+                            original.createCancel(uuid, originalUuid, original.getAmount()));
                     entityManager.flush();
                     changeStatus(uuid, status, changedAt);
                 });
@@ -123,6 +127,24 @@ public class PaymentFixture {
                 "SELECT approval_number FROM transaction WHERE transaction_uuid = ?",
                 String.class,
                 uuid);
+    }
+
+    /** 취소가 가리키는, 바로 앞에 성공한 거래 */
+    public String prevTransactionUuid(String uuid) {
+        return jdbcTemplate.queryForObject(
+                "SELECT prev_transaction_uuid FROM transaction WHERE transaction_uuid = ?",
+                String.class,
+                uuid);
+    }
+
+    /** 이 결제에서 성공한 취소, 만들어진 순서 */
+    public List<Cancelled> successCancels(String originalUuid) {
+        return jdbcTemplate.query(
+                "SELECT transaction_uuid, prev_transaction_uuid, amount FROM transaction"
+                        + " WHERE original_transaction_uuid = ? AND status = 'SUCCESS' ORDER BY id",
+                (row, index) ->
+                        new Cancelled(row.getString(1), row.getString(2), row.getBigDecimal(3)),
+                originalUuid);
     }
 
     public TransactionStatus cancelStatus(String originalUuid) {

@@ -303,9 +303,9 @@ function testCancel(merchantHeaders, approvalNumber) {
   }
   // 승인번호 APV-YYYY-NNNNNNNN, 끝 8자리 = 원결제 transaction.id (zero padding)
   const transactionId = parseInt(approvalNumber.split('-')[2], 10);
-  // 취소의 멱등키는 별도 uuid가 아니라 "원거래 자체" (같은 결제를 두 번 환불 금지)
+  // 취소의 멱등키는 요청마다 만드는 requestKey. burst와 재시도는 같은 키를 보낸다
   const url = `${BASE_URL}/api/v1/merchant/payments/${transactionId}/cancel`;
-  const body = JSON.stringify({ paymentPin: PAYMENT_PIN });
+  const body = JSON.stringify({ paymentPin: PAYMENT_PIN, amount: 1000, requestKey: uuidv4() });
   const first = verifyBurst('cancel', url, body, merchantHeaders, 'result.transactionUuid');
   verifyRetrySnapshot('cancel', url, body, merchantHeaders, 'result.transactionUuid', first);
 }

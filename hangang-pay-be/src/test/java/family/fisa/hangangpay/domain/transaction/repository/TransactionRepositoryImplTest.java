@@ -236,39 +236,23 @@ class TransactionRepositoryImplTest {
     }
 
     @Test
-    @DisplayName("성공한 취소 거래가 원거래 UUID를 참조하면 true를 반환")
-    void existsSuccessCancelByOriginalTransactionUuid_returnsTrueOnlyForSuccessCancel() {
+    @DisplayName("원본 결제의 취소를 상태와 관계없이 만들어진 순서로 반환하고, 다른 결제의 취소는 빼놓는다")
+    void findCancels_returnsAllCancelsOfPaymentInOrder() {
         Party user = persistParty(PartyType.USER);
         Party merchant = persistParty(PartyType.MERCHANT);
-
-        Transaction payment =
-                persistTransaction(
-                        "payment-original",
-                        TransactionType.PAYMENT,
-                        user,
-                        merchant,
-                        "APV-2026-00000001",
-                        LocalDateTime.of(2026, 5, 1, 10, 0));
         persistCancelTransaction(
-                "cancel-success",
-                payment.getTransactionUuid(),
-                merchant,
-                user,
-                TransactionStatus.SUCCESS);
+                "cancel-1", "payment-original", merchant, user, TransactionStatus.SUCCESS);
         persistCancelTransaction(
-                "cancel-failed-other", "payment-other", merchant, user, TransactionStatus.FAILED);
+                "cancel-other", "payment-other", merchant, user, TransactionStatus.SUCCESS);
+        persistCancelTransaction(
+                "cancel-2", "payment-original", merchant, user, TransactionStatus.FAILED);
 
         entityManager.flush();
         entityManager.clear();
 
-        assertThat(
-                        transactionRepository.existsSuccessCancelByOriginalTransactionUuid(
-                                payment.getTransactionUuid()))
-                .isTrue();
-        assertThat(
-                        transactionRepository.existsSuccessCancelByOriginalTransactionUuid(
-                                "payment-other"))
-                .isFalse();
+        assertThat(transactionRepository.findCancels("payment-original"))
+                .extracting(Transaction::getTransactionUuid)
+                .containsExactly("cancel-1", "cancel-2");
     }
 
     @Test

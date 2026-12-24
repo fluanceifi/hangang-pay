@@ -52,7 +52,9 @@ public class TransactionCommandService {
                             TransactionErrorCode.PAYMENT_INSUFFICIENT_BALANCE,
                     "TRANSACTION_ALREADY_FAILED", TransactionErrorCode.PAYMENT_ALREADY_FAILED);
     private static final Map<String, BaseErrorCode> CANCEL_BANK_FAIL_CODE_MAP =
-            Map.of("TRANSACTION_ALREADY_FAILED", TransactionErrorCode.CANCEL_ALREADY_FAILED);
+            Map.of(
+                    "CANCEL_AMOUNT_EXCEEDED", TransactionErrorCode.CANCEL_AMOUNT_EXCEEDED,
+                    "TRANSACTION_ALREADY_FAILED", TransactionErrorCode.CANCEL_ALREADY_FAILED);
 
     private static final ObjectMapper BANK_ERROR_MAPPER = new ObjectMapper();
 
@@ -116,12 +118,26 @@ public class TransactionCommandService {
                 () -> doExecuteCancel(merchantPartyId, transactionId, request));
     }
 
+    /** 가맹점이 보낸 취소가 어떻게 됐는지 확인한다. 응답을 받지 못했을 수 있어 취소 번호가 아니라 요청 키로 찾는다. */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public PaymentCancelResponse recoverCancel(Long merchantPartyId, Long transactionId) {
+    public PaymentCancelResponse recoverCancel(
+            Long merchantPartyId, Long transactionId, String requestKey) {
         String originalTransactionUuid = getTransactionUuid(transactionId);
 
+        String cancelTransactionUuid =
+                cancelExecutionStateWriter.getCancelUuid(
+                        merchantPartyId, originalTransactionUuid, requestKey);
+
         return cancelLockManager.withCancelLock(
-                originalTransactionUuid, () -> doRecoverCancel(merchantPartyId, transactionId));
+                originalTransactionUuid, () -> doRecoverCancel(cancelTransactionUuid));
+    }
+
+    /** 스케줄러가 찾은 취소의 결과를 확정한다. */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public PaymentCancelResponse recoverCancel(
+            String originalTransactionUuid, String cancelTransactionUuid) {
+        return cancelLockManager.withCancelLock(
+                originalTransactionUuid, () -> doRecoverCancel(cancelTransactionUuid));
     }
 
     /** 내부 메소드 */
@@ -229,8 +245,7 @@ public class TransactionCommandService {
             Long merchantPartyId, Long transactionId, PaymentCancelRequest request) {
         /** 1. 검증 + CANCEL 저장 + Processing - REQUIRES_NEW 트랜잭션으로 커밋 */
         CancelExecutionPreparationResult result =
-                cancelExecutionStateWriter.prepareCancel(
-                        merchantPartyId, transactionId, request.paymentPin());
+                cancelExecutionStateWriter.prepareCancel(merchantPartyId, transactionId, request);
 
         if (result.hasSnapshot()) {
             return result.responseSnapshot();
@@ -262,13 +277,15 @@ public class TransactionCommandService {
         };
     }
 
-    private PaymentCancelResponse doRecoverCancel(Long merchantPartyId, Long transactionId) {
-        // 1. 정상 조회: SUCCESS/FAILED/PROCESSING을 applyRecoveryResult가 반영한다.
-        CancelExecutionPrepared prepared =
-                cancelExecutionStateWriter.prepareRecovery(merchantPartyId, transactionId);
-        String cancelUuid = prepared.cancelTransactionUuid();
+    private PaymentCancelResponse doRecoverCancel(String cancelUuid) {
+        // 1. 스케줄러가 먼저 확정한 취소는 은행을 부르지 않고 그 결과를 돌려준다
+        Optional<PaymentCancelResponse> settled =
+                cancelExecutionStateWriter.findSettledResult(cancelUuid);
+        if (settled.isPresent()) {
+            return settled.get();
+        }
 
-        // Bank 조회로 결과 확정
+        // 2. Bank 조회로 결과 확정
         PaymentCancelResponse response;
         try {
             response = resolveCancelRecovery(cancelUuid);

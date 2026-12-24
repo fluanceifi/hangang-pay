@@ -1,7 +1,9 @@
 package family.fisa.hangangpay.domain.merchant.controller;
 
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -20,10 +22,13 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -53,7 +58,8 @@ class MerchantControllerTest {
                         "APV-2026-00000025",
                         "SUCCESS",
                         LocalDateTime.of(2026, 5, 14, 14, 23),
-                        false);
+                        false,
+                        BigDecimal.ZERO);
 
         given(transactionQueryService.getMerchantPaymentDetail(10L, 25L))
                 .willReturn(MerchantPaymentDetailResponse.of(TransactionType.CANCEL, detail));
@@ -68,6 +74,49 @@ class MerchantControllerTest {
                 .andExpect(jsonPath("$.result.detail.payerName").value("김*영"))
                 .andExpect(jsonPath("$.result.detail.approvalNumber").value("APV-2026-00000025"))
                 .andExpect(jsonPath("$.result.detail.cancelAvailable").value(false))
+                .andExpect(jsonPath("$.result.detail.cancellableAmount").value(0))
                 .andExpect(jsonPath("$.result.detail.transactionType").value("CANCEL"));
+    }
+
+    @ParameterizedTest(name = "금액 {0}, 키 {1}")
+    @CsvSource(
+            nullValues = "null",
+            value = {
+                "null, 'key'",
+                "0, 'key'",
+                "-3000, 'key'",
+                "3000.001, 'key'",
+                "3000, null",
+                "3000, ' '",
+                "3000, '1234567890123456789012345678901234567'"
+            })
+    @DisplayName("결제 취소: 금액이나 요청 키가 올바르지 않으면 400으로 거절한다")
+    void executeCancel_invalidRequest_isRejected(String amount, String requestKey)
+            throws Exception {
+        String key = requestKey == null ? "null" : "\"%s\"".formatted(requestKey);
+
+        mockMvc.perform(
+                        post("/api/v1/merchant/payments/25/cancel")
+                                .sessionAttr(SessionAttributeNames.PARTY_ID, 10L)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        "{\"paymentPin\":\"123456\",\"amount\":%s,\"requestKey\":%s}"
+                                                .formatted(amount, key)))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(transactionCommandService);
+    }
+
+    @Test
+    @DisplayName("결제 취소 확인: 요청 키가 없으면 400으로 거절한다")
+    void recoverCancel_withoutKey_isRejected() throws Exception {
+        mockMvc.perform(
+                        post("/api/v1/merchant/payments/25/cancel/recover")
+                                .sessionAttr(SessionAttributeNames.PARTY_ID, 10L)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{}"))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(transactionCommandService);
     }
 }

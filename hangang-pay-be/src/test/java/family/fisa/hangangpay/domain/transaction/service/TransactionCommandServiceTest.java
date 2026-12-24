@@ -74,6 +74,9 @@ class TransactionCommandServiceTest {
                     new BigDecimal("10000"),
                     "아메리카노",
                     "33333333-3333-3333-3333-333333333333");
+    private static final PaymentCancelRequest CANCEL_REQUEST =
+            new PaymentCancelRequest(
+                    "123456", new BigDecimal("10000"), "44444444-4444-4444-4444-444444444444");
 
     @Mock private TransactionRepository transactionRepository;
     @Mock private BankClient bankClient;
@@ -667,13 +670,16 @@ class TransactionCommandServiceTest {
                         TransactionStatus.SUCCESS,
                         "APV-2026-00000456",
                         new BigDecimal("10000"),
+                        BigDecimal.ZERO,
                         bankResponse.confirmedAt());
 
         given(transactionRepository.findById(TRANSACTION_ID))
                 .willReturn(Optional.of(paymentTransaction(TransactionStatus.SUCCESS)));
         given(cancelLockManager.withCancelLock(anyString(), any()))
                 .willAnswer(inv -> ((Supplier<?>) inv.getArgument(1)).get());
-        given(cancelExecutionStateWriter.prepareCancel(MERCHANT_PARTY_ID, TRANSACTION_ID, "123456"))
+        given(
+                        cancelExecutionStateWriter.prepareCancel(
+                                MERCHANT_PARTY_ID, TRANSACTION_ID, CANCEL_REQUEST))
                 .willReturn(CancelExecutionPreparationResult.prepared(prepared));
         given(bankClient.cancel(prepared.toBankCancelRequest())).willReturn(bankResponse);
         given(
@@ -683,11 +689,11 @@ class TransactionCommandServiceTest {
 
         PaymentCancelResponse response =
                 transactionCommandService.executeCancel(
-                        MERCHANT_PARTY_ID, TRANSACTION_ID, new PaymentCancelRequest("123456"));
+                        MERCHANT_PARTY_ID, TRANSACTION_ID, CANCEL_REQUEST);
 
         assertThat(response).isSameAs(expected);
         verify(cancelExecutionStateWriter)
-                .prepareCancel(MERCHANT_PARTY_ID, TRANSACTION_ID, "123456");
+                .prepareCancel(MERCHANT_PARTY_ID, TRANSACTION_ID, CANCEL_REQUEST);
         verify(bankClient).cancel(prepared.toBankCancelRequest());
         verify(cancelExecutionStateWriter)
                 .completeSuccess(CANCEL_UUID, null, null, bankResponse.confirmedAt());
@@ -700,15 +706,15 @@ class TransactionCommandServiceTest {
                 .willReturn(Optional.of(paymentTransaction(TransactionStatus.SUCCESS)));
         given(cancelLockManager.withCancelLock(anyString(), any()))
                 .willAnswer(inv -> ((Supplier<?>) inv.getArgument(1)).get());
-        given(cancelExecutionStateWriter.prepareCancel(OTHER_PARTY_ID, TRANSACTION_ID, "123456"))
+        given(
+                        cancelExecutionStateWriter.prepareCancel(
+                                OTHER_PARTY_ID, TRANSACTION_ID, CANCEL_REQUEST))
                 .willThrow(new BusinessException(TransactionErrorCode.PAYMENT_CANCEL_FORBIDDEN));
 
         assertThatThrownBy(
                         () ->
                                 transactionCommandService.executeCancel(
-                                        OTHER_PARTY_ID,
-                                        TRANSACTION_ID,
-                                        new PaymentCancelRequest("123456")))
+                                        OTHER_PARTY_ID, TRANSACTION_ID, CANCEL_REQUEST))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("code", TransactionErrorCode.PAYMENT_CANCEL_FORBIDDEN);
 
@@ -722,15 +728,15 @@ class TransactionCommandServiceTest {
                 .willReturn(Optional.of(paymentTransaction(TransactionStatus.SUCCESS)));
         given(cancelLockManager.withCancelLock(anyString(), any()))
                 .willAnswer(inv -> ((Supplier<?>) inv.getArgument(1)).get());
-        given(cancelExecutionStateWriter.prepareCancel(MERCHANT_PARTY_ID, TRANSACTION_ID, "123456"))
+        given(
+                        cancelExecutionStateWriter.prepareCancel(
+                                MERCHANT_PARTY_ID, TRANSACTION_ID, CANCEL_REQUEST))
                 .willThrow(new BusinessException(TransactionErrorCode.PAYMENT_NOT_CANCELLABLE));
 
         assertThatThrownBy(
                         () ->
                                 transactionCommandService.executeCancel(
-                                        MERCHANT_PARTY_ID,
-                                        TRANSACTION_ID,
-                                        new PaymentCancelRequest("123456")))
+                                        MERCHANT_PARTY_ID, TRANSACTION_ID, CANCEL_REQUEST))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("code", TransactionErrorCode.PAYMENT_NOT_CANCELLABLE);
 
@@ -744,15 +750,15 @@ class TransactionCommandServiceTest {
                 .willReturn(Optional.of(paymentTransaction(TransactionStatus.SUCCESS)));
         given(cancelLockManager.withCancelLock(anyString(), any()))
                 .willAnswer(inv -> ((Supplier<?>) inv.getArgument(1)).get());
-        given(cancelExecutionStateWriter.prepareCancel(MERCHANT_PARTY_ID, TRANSACTION_ID, "123456"))
+        given(
+                        cancelExecutionStateWriter.prepareCancel(
+                                MERCHANT_PARTY_ID, TRANSACTION_ID, CANCEL_REQUEST))
                 .willThrow(new BusinessException(TransactionErrorCode.PAYMENT_ALREADY_CANCELLED));
 
         assertThatThrownBy(
                         () ->
                                 transactionCommandService.executeCancel(
-                                        MERCHANT_PARTY_ID,
-                                        TRANSACTION_ID,
-                                        new PaymentCancelRequest("123456")))
+                                        MERCHANT_PARTY_ID, TRANSACTION_ID, CANCEL_REQUEST))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue(
                         "code", TransactionErrorCode.PAYMENT_ALREADY_CANCELLED);
@@ -779,13 +785,16 @@ class TransactionCommandServiceTest {
                         TransactionStatus.UNKNOWN, // 실패 확정이 아니라 "모름"
                         null, // 승인번호 없음
                         new BigDecimal("10000"),
+                        BigDecimal.ZERO,
                         null); // confirmedAt 없음
 
         given(transactionRepository.findById(TRANSACTION_ID))
                 .willReturn(Optional.of(paymentTransaction(TransactionStatus.SUCCESS)));
         given(cancelLockManager.withCancelLock(anyString(), any()))
                 .willAnswer(inv -> ((Supplier<?>) inv.getArgument(1)).get());
-        given(cancelExecutionStateWriter.prepareCancel(MERCHANT_PARTY_ID, TRANSACTION_ID, "123456"))
+        given(
+                        cancelExecutionStateWriter.prepareCancel(
+                                MERCHANT_PARTY_ID, TRANSACTION_ID, CANCEL_REQUEST))
                 .willReturn(CancelExecutionPreparationResult.prepared(prepared));
         // 3. Bank 네트워크 오류 — 요청이 도달했는지 알 수 없다
         given(bankClient.cancel(prepared.toBankCancelRequest()))
@@ -794,7 +803,7 @@ class TransactionCommandServiceTest {
 
         PaymentCancelResponse response =
                 transactionCommandService.executeCancel(
-                        MERCHANT_PARTY_ID, TRANSACTION_ID, new PaymentCancelRequest("123456"));
+                        MERCHANT_PARTY_ID, TRANSACTION_ID, CANCEL_REQUEST);
 
         // 4. UNKNOWN 응답 검증
         assertThat(response).isSameAs(unknownResponse);
@@ -802,7 +811,7 @@ class TransactionCommandServiceTest {
 
         // 5. 호출 흐름 검증 — completeSuccess는 절대 호출되면 안 된다
         verify(cancelExecutionStateWriter)
-                .prepareCancel(MERCHANT_PARTY_ID, TRANSACTION_ID, "123456");
+                .prepareCancel(MERCHANT_PARTY_ID, TRANSACTION_ID, CANCEL_REQUEST);
         // 타임아웃은 재시도 대상 → bank 호출 2회 후에도 미해결이면 UNKNOWN
         verify(bankClient, times(2)).cancel(prepared.toBankCancelRequest());
         verify(cancelExecutionStateWriter).markUnknown(CANCEL_UUID);
@@ -824,7 +833,9 @@ class TransactionCommandServiceTest {
                 .willReturn(Optional.of(paymentTransaction(TransactionStatus.SUCCESS)));
         given(cancelLockManager.withCancelLock(anyString(), any()))
                 .willAnswer(inv -> ((Supplier<?>) inv.getArgument(1)).get());
-        given(cancelExecutionStateWriter.prepareCancel(MERCHANT_PARTY_ID, TRANSACTION_ID, "123456"))
+        given(
+                        cancelExecutionStateWriter.prepareCancel(
+                                MERCHANT_PARTY_ID, TRANSACTION_ID, CANCEL_REQUEST))
                 .willReturn(CancelExecutionPreparationResult.prepared(prepared));
         given(bankClient.cancel(prepared.toBankCancelRequest()))
                 .willThrow(bankError(422, "Unprocessable Entity", "TRANSACTION_ALREADY_FAILED"));
@@ -832,9 +843,7 @@ class TransactionCommandServiceTest {
         assertThatThrownBy(
                         () ->
                                 transactionCommandService.executeCancel(
-                                        MERCHANT_PARTY_ID,
-                                        TRANSACTION_ID,
-                                        new PaymentCancelRequest("123456")))
+                                        MERCHANT_PARTY_ID, TRANSACTION_ID, CANCEL_REQUEST))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("code", TransactionErrorCode.CANCEL_ALREADY_FAILED);
 
@@ -848,21 +857,19 @@ class TransactionCommandServiceTest {
     @Test
     @DisplayName("UNKNOWN CANCEL이 Bank SUCCESS이면 SUCCESS로 복구된다")
     void recoverCancel_successFromUnknown() {
-        CancelExecutionPrepared prepared = cancelRecoveryPrepared();
         BankTransactionStatusResponse bankStatus =
                 cancelRecoveryBankStatus(TransactionStatus.SUCCESS);
         PaymentCancelResponse expected = cancelRecoveryResponse(TransactionStatus.SUCCESS);
 
-        givenCancelRecoveryBase(prepared, bankStatus, expected);
+        givenCancelRecoveryBase(bankStatus, expected);
 
         PaymentCancelResponse response =
-                transactionCommandService.recoverCancel(MERCHANT_PARTY_ID, TRANSACTION_ID);
+                transactionCommandService.recoverCancel(TRANSACTION_UUID, CANCEL_UUID);
 
         assertThat(response).isSameAs(expected);
 
         InOrder inOrder = inOrder(cancelExecutionStateWriter, bankClient);
-        inOrder.verify(cancelExecutionStateWriter)
-                .prepareRecovery(MERCHANT_PARTY_ID, TRANSACTION_ID);
+        inOrder.verify(cancelExecutionStateWriter).findSettledResult(CANCEL_UUID);
         inOrder.verify(bankClient).getTransactionStatus(CANCEL_UUID);
         inOrder.verify(cancelExecutionStateWriter).applyRecoveryResult(CANCEL_UUID, bankStatus);
     }
@@ -870,15 +877,14 @@ class TransactionCommandServiceTest {
     @Test
     @DisplayName("UNKNOWN CANCEL이 Bank FAILED이면 FAILED로 확정된다")
     void recoverCancel_failedFromUnknown() {
-        CancelExecutionPrepared prepared = cancelRecoveryPrepared();
         BankTransactionStatusResponse bankStatus =
                 cancelRecoveryBankStatus(TransactionStatus.FAILED);
         PaymentCancelResponse expected = cancelRecoveryResponse(TransactionStatus.FAILED);
 
-        givenCancelRecoveryBase(prepared, bankStatus, expected);
+        givenCancelRecoveryBase(bankStatus, expected);
 
         PaymentCancelResponse response =
-                transactionCommandService.recoverCancel(MERCHANT_PARTY_ID, TRANSACTION_ID);
+                transactionCommandService.recoverCancel(TRANSACTION_UUID, CANCEL_UUID);
 
         assertThat(response).isSameAs(expected);
     }
@@ -886,48 +892,30 @@ class TransactionCommandServiceTest {
     @Test
     @DisplayName("Bank가 아직 PROCESSING이면 CANCEL 상태를 UNKNOWN으로 유지한다")
     void recoverCancel_keepsUnknownWhenBankStillProcessing() {
-        CancelExecutionPrepared prepared = cancelRecoveryPrepared();
         BankTransactionStatusResponse bankStatus =
                 cancelRecoveryBankStatus(TransactionStatus.PROCESSING);
         PaymentCancelResponse expected = cancelRecoveryResponse(TransactionStatus.UNKNOWN);
 
-        givenCancelRecoveryBase(prepared, bankStatus, expected);
+        givenCancelRecoveryBase(bankStatus, expected);
 
         PaymentCancelResponse response =
-                transactionCommandService.recoverCancel(MERCHANT_PARTY_ID, TRANSACTION_ID);
+                transactionCommandService.recoverCancel(TRANSACTION_UUID, CANCEL_UUID);
 
         assertThat(response).isSameAs(expected);
     }
 
     @Test
-    @DisplayName("복구 가능한 CANCEL이 없으면 예외가 발생하고 Bank는 호출되지 않는다")
-    void recoverCancel_failsWhenNoRecoverableCancel() {
-        givenCancelRecoveryPrepareThrows(TransactionErrorCode.CANCEL_NOT_RECOVERABLE);
+    @DisplayName("이미 확정된 CANCEL이면 Bank를 부르지 않고 그 결과를 돌려준다")
+    void recoverCancel_returnsSettledResultWithoutBank() {
+        PaymentCancelResponse settled = cancelRecoveryResponse(TransactionStatus.SUCCESS);
+        givenCancelRecoveryLock();
+        given(cancelExecutionStateWriter.findSettledResult(CANCEL_UUID))
+                .willReturn(Optional.of(settled));
 
-        assertThatThrownBy(
-                        () ->
-                                transactionCommandService.recoverCancel(
-                                        MERCHANT_PARTY_ID, TRANSACTION_ID))
-                .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("code", TransactionErrorCode.CANCEL_NOT_RECOVERABLE);
+        PaymentCancelResponse response =
+                transactionCommandService.recoverCancel(TRANSACTION_UUID, CANCEL_UUID);
 
-        // 4. Bank 조회 없음 — 복구 대상 없으면 Bank 호출도 없어야 한다
-        verify(bankClient, never()).getTransactionStatus(any());
-    }
-
-    @Test
-    @DisplayName("세션 가맹점이 원본 결제 수신자가 아니면 복구가 거부된다")
-    void recoverCancel_failsWhenMerchantIsNotReceiver() {
-        givenCancelRecoveryPrepareThrows(TransactionErrorCode.PAYMENT_CANCEL_FORBIDDEN);
-
-        assertThatThrownBy(
-                        () ->
-                                transactionCommandService.recoverCancel(
-                                        MERCHANT_PARTY_ID, TRANSACTION_ID))
-                .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("code", TransactionErrorCode.PAYMENT_CANCEL_FORBIDDEN);
-
-        // 4. 소유권 실패 시 이후 흐름 없음
+        assertThat(response).isSameAs(settled);
         verify(bankClient, never()).getTransactionStatus(any());
     }
 
@@ -950,13 +938,16 @@ class TransactionCommandServiceTest {
                         TransactionStatus.UNKNOWN,
                         null,
                         new BigDecimal("10000"),
+                        BigDecimal.ZERO,
                         null);
 
         given(transactionRepository.findById(TRANSACTION_ID))
                 .willReturn(Optional.of(paymentTransaction(TransactionStatus.SUCCESS)));
         given(cancelLockManager.withCancelLock(anyString(), any()))
                 .willAnswer(inv -> ((Supplier<?>) inv.getArgument(1)).get());
-        given(cancelExecutionStateWriter.prepareCancel(MERCHANT_PARTY_ID, TRANSACTION_ID, "123456"))
+        given(
+                        cancelExecutionStateWriter.prepareCancel(
+                                MERCHANT_PARTY_ID, TRANSACTION_ID, CANCEL_REQUEST))
                 .willReturn(CancelExecutionPreparationResult.prepared(prepared));
         // 3. Bank 5xx
         given(bankClient.cancel(prepared.toBankCancelRequest()))
@@ -967,7 +958,7 @@ class TransactionCommandServiceTest {
 
         PaymentCancelResponse response =
                 transactionCommandService.executeCancel(
-                        MERCHANT_PARTY_ID, TRANSACTION_ID, new PaymentCancelRequest("123456"));
+                        MERCHANT_PARTY_ID, TRANSACTION_ID, CANCEL_REQUEST);
 
         // 4. UNKNOWN 응답 반환 검증
         assertThat(response).isSameAs(unknownResponse);
@@ -1032,7 +1023,6 @@ class TransactionCommandServiceTest {
     @Test
     @DisplayName("취소 복구 시 Bank SUCCESS인데 bankTransactionId가 없으면 복구 결과 오류가 발생한다")
     void recoverCancel_bankSuccessWithNullBankTransactionId_throwsRecoveryResultInvalid() {
-        CancelExecutionPrepared prepared = cancelRecoveryPrepared();
         BankTransactionStatusResponse bankStatus =
                 new BankTransactionStatusResponse(
                         CANCEL_UUID,
@@ -1041,64 +1031,40 @@ class TransactionCommandServiceTest {
                         null,
                         LocalDateTime.of(2026, 5, 27, 14, 30));
 
-        givenCancelRecoveryThrows(
-                prepared, bankStatus, TransactionErrorCode.PAYMENT_RECOVERY_RESULT_INVALID);
+        givenCancelRecoveryThrows(bankStatus, TransactionErrorCode.PAYMENT_RECOVERY_RESULT_INVALID);
 
         assertThatThrownBy(
                         () ->
                                 transactionCommandService.recoverCancel(
-                                        MERCHANT_PARTY_ID, TRANSACTION_ID))
+                                        TRANSACTION_UUID, CANCEL_UUID))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue(
                         "code", TransactionErrorCode.PAYMENT_RECOVERY_RESULT_INVALID);
     }
 
     private void givenCancelRecoveryBase(
-            CancelExecutionPrepared prepared,
-            BankTransactionStatusResponse bankStatus,
-            PaymentCancelResponse response) {
+            BankTransactionStatusResponse bankStatus, PaymentCancelResponse response) {
         givenCancelRecoveryLock();
-        given(cancelExecutionStateWriter.prepareRecovery(MERCHANT_PARTY_ID, TRANSACTION_ID))
-                .willReturn(prepared);
-        given(bankClient.getTransactionStatus(prepared.cancelTransactionUuid()))
-                .willReturn(bankStatus);
-        given(
-                        cancelExecutionStateWriter.applyRecoveryResult(
-                                prepared.cancelTransactionUuid(), bankStatus))
+        given(cancelExecutionStateWriter.findSettledResult(CANCEL_UUID))
+                .willReturn(Optional.empty());
+        given(bankClient.getTransactionStatus(CANCEL_UUID)).willReturn(bankStatus);
+        given(cancelExecutionStateWriter.applyRecoveryResult(CANCEL_UUID, bankStatus))
                 .willReturn(response);
     }
 
     private void givenCancelRecoveryThrows(
-            CancelExecutionPrepared prepared,
-            BankTransactionStatusResponse bankStatus,
-            TransactionErrorCode errorCode) {
+            BankTransactionStatusResponse bankStatus, TransactionErrorCode errorCode) {
         givenCancelRecoveryLock();
-        given(cancelExecutionStateWriter.prepareRecovery(MERCHANT_PARTY_ID, TRANSACTION_ID))
-                .willReturn(prepared);
-        given(bankClient.getTransactionStatus(prepared.cancelTransactionUuid()))
-                .willReturn(bankStatus);
-        given(
-                        cancelExecutionStateWriter.applyRecoveryResult(
-                                prepared.cancelTransactionUuid(), bankStatus))
-                .willThrow(new BusinessException(errorCode));
-    }
-
-    private void givenCancelRecoveryPrepareThrows(TransactionErrorCode errorCode) {
-        givenCancelRecoveryLock();
-        given(cancelExecutionStateWriter.prepareRecovery(MERCHANT_PARTY_ID, TRANSACTION_ID))
+        given(cancelExecutionStateWriter.findSettledResult(CANCEL_UUID))
+                .willReturn(Optional.empty());
+        given(bankClient.getTransactionStatus(CANCEL_UUID)).willReturn(bankStatus);
+        given(cancelExecutionStateWriter.applyRecoveryResult(CANCEL_UUID, bankStatus))
                 .willThrow(new BusinessException(errorCode));
     }
 
     private void givenCancelRecoveryLock() {
-        given(transactionRepository.findById(TRANSACTION_ID))
-                .willReturn(Optional.of(paymentTransaction(TransactionStatus.SUCCESS)));
         given(cancelLockManager.withCancelLock(eq(TRANSACTION_UUID), any()))
                 .willAnswer(inv -> ((Supplier<?>) inv.getArgument(1)).get());
-    }
-
-    private CancelExecutionPrepared cancelRecoveryPrepared() {
-        return new CancelExecutionPrepared(
-                CANCEL_UUID, TRANSACTION_UUID, "0x-merchant", "0x-user", new BigDecimal("10000"));
     }
 
     private BankTransactionStatusResponse cancelRecoveryBankStatus(TransactionStatus status) {
@@ -1116,6 +1082,7 @@ class TransactionCommandServiceTest {
                 status,
                 status == TransactionStatus.SUCCESS ? "APV-2026-00000456" : null,
                 new BigDecimal("10000"),
+                BigDecimal.ZERO,
                 LocalDateTime.of(2026, 5, 27, 14, 30));
     }
 

@@ -67,7 +67,7 @@ sequenceDiagram
   Note over U,API: 실패 시 POST /api/v1/payment/{transactionUuid}/recover
 ```
 
-결제 취소는 시간 제한 없이 가능하다. 요청 주체는 가맹점이다.
+결제 취소는 시간 제한 없이 가능하고, 결제 금액을 여러 번 나눠 취소할 수 있다. 요청 주체는 가맹점이다.
 
 ### 결제·취소 실행 결과와 재시도
 
@@ -90,6 +90,7 @@ FAILED 시 내려가는 정규화 에러 코드:
 | `PAYMENT_INSUFFICIENT_BALANCE` | `400` | `TRANSACTION_INSUFFICIENT_BALANCE` |
 | `PAYMENT_ALREADY_FAILED` | `422` | `TRANSACTION_ALREADY_FAILED` |
 | `PAYMENT_FAILED` | `502` | 매핑되지 않은 그 외 Bank 실패(폴백) |
+| `CANCEL_AMOUNT_EXCEEDED` | `400` | `CANCEL_AMOUNT_EXCEEDED` |
 | `CANCEL_ALREADY_FAILED` | `422` | `TRANSACTION_ALREADY_FAILED` |
 | `CANCEL_FAILED` | `502` | 매핑되지 않은 그 외 Bank 취소 실패(폴백) |
 
@@ -118,16 +119,24 @@ FAILED 시 내려가는 정규화 에러 코드:
 | `FAILED` | `422 PAYMENT_ALREADY_FAILED` |
 | `EXPIRED` | `410 PAYMENT_INTENT_EXPIRED` |
 
-### 결제를 다시 취소했을 때
+### 결제를 나눠 취소하거나 다시 취소했을 때
 
-다시 취소해도 되는지는 그 결제에 이미 있는 취소의 DB 상태로 판단한다. PIN을 틀리거나 권한이 없어 거절된 요청은 아무것도 저장하지 않으므로, 이어지는 취소를 막지 않는다.
+결제 취소 요청에는 PIN과 함께 취소할 금액(`amount`)과 취소 화면이 만든 `requestKey`를 보낸다. 서버는 원본 결제를 고치지 않고 취소마다 `CANCEL` 거래를 새로 저장한다. 남은 금액은 결제 금액에서 `SUCCESS` 취소의 합을 뺀 값이고, 취소 응답의 `remainingAmount`와 결제 상세(`MERCHANT-003`)의 `cancellableAmount`로 알려 준다.
 
-| 이미 있는 취소 | 응답 |
+같은 결제의 취소는 원본 결제를 잠그고 한 건씩 확인한다. 아래 표에서 위부터 먼저 맞는 줄이 답이다.
+
+| 이미 저장된 취소 | 응답 |
 | --- | --- |
-| 없음, 모두 `FAILED` | 새로 취소한다 |
-| `PROCESSING` | `409 CANCEL_ALREADY_PROCESSING` |
-| `UNKNOWN` | 은행을 부르지 않고 `UNKNOWN` 결과. 복구 API로 확인한다 |
-| `SUCCESS` | 은행을 부르지 않고 성공 결과 |
+| 같은 `requestKey`인데 금액이나 결제가 다름 | `409 IDEMPOTENCY_CONFLICT` |
+| 같은 `requestKey`의 취소가 `SUCCESS`, `UNKNOWN` | 은행을 부르지 않고 저장된 결과 |
+| 같은 `requestKey`의 취소가 `PROCESSING` | `409 CANCEL_ALREADY_PROCESSING` |
+| 같은 `requestKey`의 취소가 `FAILED` | `422 CANCEL_ALREADY_FAILED`. 다시 취소하려면 새 `requestKey`를 보낸다 |
+| 다른 취소가 `PROCESSING`, `UNKNOWN` | `409 CANCEL_ALREADY_PROCESSING`. 그 결과를 알아야 남은 금액이 정해지므로 받지 않는다 |
+| 남은 금액이 0 | `409 PAYMENT_ALREADY_CANCELLED` |
+| 취소할 금액이 남은 금액보다 많음 | `400 CANCEL_AMOUNT_EXCEEDED` |
+| 그 밖 (취소가 없거나, 남은 금액 안에서 새로 요청) | 새로 취소한다 |
+
+PIN을 틀리거나 권한이 없어 거절된 요청은 아무것도 저장하지 않으므로, 이어지는 취소를 막지 않는다.
 
 결제 취소는 가맹점 한 곳이 10분에 20회까지 요청할 수 있다. PIN을 틀린 요청도 한도를 쓰고, 넘으면 PIN을 확인하지 않고 `429 PAYMENT_RATE_LIMIT_EXCEEDED`로 답한다.
 
@@ -139,6 +148,8 @@ FAILED 시 내려가는 정규화 에러 코드:
 | --- | --- | --- | --- | --- |
 | `PAY-004` | 결제 복구 | `POST` | `/payment/{transactionUuid}/recover` | `USER` |
 | `MERCHANT-004-R` | 결제 취소 복구 | `POST` | `/merchant/payments/{transactionId}/cancel/recover` | `MERCHANT` |
+
+취소는 응답을 받지 못하면 취소 번호를 모르므로, 취소 복구는 본문에 `requestKey`를 보내 찾는다. 저장된 취소가 없으면 `404 CANCEL_NOT_FOUND`이고, 요청이 서버에 닿지 않았거나 저장하기 전에 거절됐다는 뜻이다. 이때 다시 취소하려면 같은 `requestKey`를 보낸다. 늦게 도착한 처음 요청과 겹쳐도 한 건만 취소된다. 이미 확정된 취소면 은행을 부르지 않고 그 결과로 답한다.
 
 복구 결과 처리:
 
@@ -208,9 +219,9 @@ SMS 인증과 계좌 1원 인증은 mock으로 처리한다. 백엔드는 인증
 | `EXCHANGE-003` | 환전 실행 | `POST` | `/exchange/{transactionUuid}/execute` | `O` | `USER` | PIN 검증 → 1:1 계좌 환전 |
 | `MERCHANT-001` | 가맹점 매출 요약 조회 | `GET` | `/merchant/dashboard` | `O` | `MERCHANT` | 가맹점 전용 |
 | `MERCHANT-002` | 가맹점 결제 내역 조회 | `GET` | `/merchant/payments` | `O` | `MERCHANT` | 가맹점 전용; item의 `transactionId`를 상세조회 path에 사용 |
-| `MERCHANT-003` | 가맹점 결제 상세 조회 | `GET` | `/merchant/payments/{transactionId}` | `O` | `MERCHANT` | `transactionId`는 `transaction.id`; 응답에 `PAYMENT`/`CANCEL` 타입 포함 |
-| `MERCHANT-004` | 결제 취소 | `POST` | `/merchant/payments/{paymentId}/cancel` | `O` | `MERCHANT` | 시간 제한 없음; 결과 SUCCESS/UNKNOWN=200, FAILED=4xx (상세는 Payment Flow) |
-| `MERCHANT-004-R` | 결제 취소 복구 | `POST` | `/merchant/payments/{transactionId}/cancel/recover` | `O` | `MERCHANT` | UNKNOWN/중단 취소 상태 복구; 결과는 항상 200 + `result.status` (상세는 Payment Flow) |
+| `MERCHANT-003` | 가맹점 결제 상세 조회 | `GET` | `/merchant/payments/{transactionId}` | `O` | `MERCHANT` | `transactionId`는 `transaction.id`; 응답에 `PAYMENT`/`CANCEL` 타입, 더 취소할 수 있는 금액(`cancellableAmount`) 포함 |
+| `MERCHANT-004` | 결제 취소 | `POST` | `/merchant/payments/{paymentId}/cancel` | `O` | `MERCHANT` | 본문 `paymentPin`, `amount`(일부 가능), `requestKey`; 시간 제한 없음; 결과 SUCCESS/UNKNOWN=200, FAILED=4xx (상세는 Payment Flow) |
+| `MERCHANT-004-R` | 결제 취소 복구 | `POST` | `/merchant/payments/{transactionId}/cancel/recover` | `O` | `MERCHANT` | 본문 `requestKey`; UNKNOWN/중단 취소 상태 복구; 찾으면 200 + `result.status` (상세는 Payment Flow) |
 | `MERCHANT-005` | 가맹점 정산 내역 조회 | `GET` | `/merchant/settlements` | `O` | `MERCHANT` | 현재 가맹점의 `EXCHANGE` 거래 조회 (`transaction.from_party_id = partyId`) |
 | `MERCHANT-006` | 가맹점 정산 신청 조회 | `GET` | `/merchant/redeem` | `O` | `MERCHANT` | 토큰→현금 잔액·계좌 조회 |
 | `MERCHANT-007` | 가맹점 정산 의도 생성 | `POST` | `/merchant/redeem/intents` | `O` | `MERCHANT` | 서버 발급 `transactionUuid`(응답 포함); PENDING 의도 생성. PIN 없음 |

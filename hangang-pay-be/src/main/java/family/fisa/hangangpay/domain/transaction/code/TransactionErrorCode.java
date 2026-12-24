@@ -87,7 +87,8 @@ public enum TransactionErrorCode implements BaseErrorCode {
     PAYMENT_ALREADY_CANCELLED(HttpStatus.CONFLICT, "PAYMENT_ALREADY_CANCELLED", "이미 취소된 결제입니다."),
     CANCEL_ALREADY_PROCESSING(
             HttpStatus.CONFLICT, "CANCEL_ALREADY_PROCESSING", "이미 처리 중인 취소 요청입니다."),
-    CANCEL_NOT_RECOVERABLE(HttpStatus.BAD_REQUEST, "CANCEL_NOT_RECOVERABLE", "복구할 수 없는 취소 상태입니다."),
+    CANCEL_AMOUNT_EXCEEDED(HttpStatus.BAD_REQUEST, "CANCEL_AMOUNT_EXCEEDED", "취소할 수 있는 금액을 넘었습니다."),
+    CANCEL_NOT_FOUND(HttpStatus.NOT_FOUND, "CANCEL_NOT_FOUND", "취소 내역을 찾을 수 없습니다."),
     CANCEL_ALREADY_FAILED(
             HttpStatus.UNPROCESSABLE_ENTITY, "CANCEL_ALREADY_FAILED", "이미 실패한 취소입니다."),
     CANCEL_FAILED(HttpStatus.BAD_GATEWAY, "CANCEL_FAILED", "결제 취소 처리에 실패했습니다.");

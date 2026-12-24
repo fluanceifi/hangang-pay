@@ -13,10 +13,11 @@ public record MerchantPaymentDetail(
         String approvalNumber,
         String paymentStatus,
         LocalDateTime createdAt,
-        boolean cancelAvailable) {
+        boolean cancelAvailable,
+        BigDecimal cancellableAmount) {
 
     public static MerchantPaymentDetail from(
-            Transaction transaction, String payerName, boolean cancelAvailable) {
+            Transaction transaction, String payerName, BigDecimal cancellableAmount) {
         return new MerchantPaymentDetail(
                 transaction.getId(),
                 transaction.getTransactionType(),
@@ -25,6 +26,7 @@ public record MerchantPaymentDetail(
                 transaction.getApprovalNumber(),
                 transaction.getStatus().name(),
                 transaction.getCreatedAt(),
-                cancelAvailable);
+                cancellableAmount.signum() > 0,
+                cancellableAmount);
     }
 }

@@ -26,6 +26,6 @@ public record CancelExecutionPrepared(
                 original.getTransactionUuid(),
                 original.getToWallet().getAddress(),
                 original.getFromWallet().getAddress(),
-                original.getAmount());
+                saved.getAmount());
     }
 }

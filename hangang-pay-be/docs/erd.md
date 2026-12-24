@@ -72,6 +72,7 @@ Table transaction {
   id bigint [pk, increment, note: '물리적 PK']
   transaction_uuid varchar(36) [not null, unique, note: '비즈니스 거래 식별자']
   original_transaction_uuid varchar(36) [note: 'CANCEL 전용 원본 PAYMENT transaction_uuid']
+  prev_transaction_uuid varchar(36) [note: 'CANCEL 전용. 바로 앞에 성공한 거래의 transaction_uuid']
   transaction_type varchar(20) [not null, note: 'CHARGE / EXCHANGE / PAYMENT / CANCEL']
   status varchar(20) [not null, note: 'PENDING / SUCCESS / FAILED']
 
@@ -88,7 +89,7 @@ Table transaction {
 
   approval_number varchar(50) [unique, note: 'PAYMENT/CANCEL 승인번호']
   item_name varchar(100) [note: 'PAYMENT 상품명']
-  request_key varchar(36) [note: 'PAYMENT 전용. 결제창이 만든 요청 키']
+  request_key varchar(36) [note: 'PAYMENT/CANCEL 전용. 결제창과 취소 화면이 만든 요청 키']
 
   tx_hash varchar(100) [note: 'blockchain_ledger 매칭 키. FK 없음']
   bank_transaction_id varchar(100) [note: 'account_ledger.id 값. FK 없음']
@@ -97,7 +98,8 @@ Table transaction {
   updated_at datetime [not null]
 
   indexes {
-    (from_party_id, request_key) [unique, note: '같은 사용자의 같은 요청을 한 건만 저장']
+    (from_party_id, request_key) [unique, note: '같은 요청자의 같은 요청을 한 건만 저장']
+    original_transaction_uuid [note: '한 결제에 달린 취소를 모두 조회']
   }
 }
 ```
@@ -113,7 +115,10 @@ Table transaction {
 - `bank_account`, `bank_wallet`, `blockchain_ledger`, 컨트랙트 주소와 실행 책임은 `hangang-pay-bank`에 둔다.
 - BE는 bank가 보유한 custodial wallet의 address만 `wallet.address`에 저장한다.
 - 충전, 환전, 결제, 결제 취소는 `transaction` 테이블에서 `transaction_type`으로 구분한다.
-- 같은 결제 요청이 두 번 저장되는 것은 `transaction(from_party_id, request_key)` 유일 키가 막는다. 키가 없는 거래(`NULL`)는 여러 건 저장할 수 있다.
+- 같은 결제나 취소 요청이 두 번 저장되는 것은 `transaction(from_party_id, request_key)` 유일 키가 막는다. 키가 없는 거래(`NULL`)는 여러 건 저장할 수 있다.
+- 결제 한 건을 여러 번 나눠 취소할 수 있다. 원본 `PAYMENT`는 고치지 않고 취소마다 `CANCEL`을 새로 저장하며, 실패한 취소도 지우지 않는다.
+- `original_transaction_uuid`는 원본 결제(root), `prev_transaction_uuid`는 바로 앞에 성공한 거래(prev)다. 첫 취소의 prev는 원본 결제고, 그다음부터는 마지막으로 성공한 취소다. 결과를 모르는 취소가 있으면 다음 취소를 받지 않으므로 성공한 취소는 한 줄로 이어진다.
+- 남은 금액은 따로 저장하지 않는다. 원본 결제를 잠근 뒤 결제 금액에서 `SUCCESS` 취소의 합을 빼 계산한다.
 - 블록체인 증거와 은행 거래 식별자는 `transaction.tx_hash`, `transaction.bank_transaction_id`에 저장하며 FK로 묶지 않는다.
 
 ## Enum Values
@@ -132,7 +137,7 @@ Table transaction {
 | `CHARGE` | `from_party_id`, `from_account_id`, `to_wallet_id` | 계좌 출금 후 토큰 충전 |
 | `EXCHANGE` | `from_party_id`, `to_account_id`, `from_wallet_id` | 토큰 환전 후 계좌 입금 |
 | `PAYMENT` | `from_party_id`, `to_party_id`, `from_wallet_id`, `to_wallet_id` | 사용자 지갑에서 가맹점 지갑으로 결제 |
-| `CANCEL` | `from_party_id`, `to_party_id`, `from_wallet_id`, `to_wallet_id`, `original_transaction_uuid` | 결제 취소로 원 결제의 반대 방향 이체 |
+| `CANCEL` | `from_party_id`, `to_party_id`, `from_wallet_id`, `to_wallet_id`, `original_transaction_uuid`, `prev_transaction_uuid` | 결제 취소로 원 결제의 반대 방향 이체. 금액은 결제 금액의 일부일 수 있다 |
 
 ## Settlement Meaning
 

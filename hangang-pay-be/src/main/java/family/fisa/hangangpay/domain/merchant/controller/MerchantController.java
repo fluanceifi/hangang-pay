@@ -15,6 +15,7 @@ import family.fisa.hangangpay.domain.merchant.service.MerchantQueryService;
 import family.fisa.hangangpay.domain.transaction.code.TransactionSuccessCode;
 import family.fisa.hangangpay.domain.transaction.dto.request.ExchangeExecuteRequest;
 import family.fisa.hangangpay.domain.transaction.dto.request.ExchangeIntentCreateRequest;
+import family.fisa.hangangpay.domain.transaction.dto.request.PaymentCancelRecoverRequest;
 import family.fisa.hangangpay.domain.transaction.dto.request.PaymentCancelRequest;
 import family.fisa.hangangpay.domain.transaction.dto.response.ExchangeExecuteResponse;
 import family.fisa.hangangpay.domain.transaction.dto.response.ExchangeIntentResponse;
@@ -192,7 +193,7 @@ public class MerchantController {
 
     @Operation(
             summary = "결제 취소 (MERCHANT-004)",
-            description = "가맹점이 본인 결제 건을 PIN 인증 후 취소한다. 시간 제한 없음.")
+            description = "가맹점이 본인 결제 건을 PIN 인증 후 취소한다. 여러 번 나눠 취소할 수 있다. 시간 제한 없음.")
     @PostMapping("/payments/{transactionId}/cancel")
     public ResponseEntity<ApiResponse<PaymentCancelResponse>> executeCancel(
             @SessionAttribute(SessionAttributeNames.PARTY_ID) Long partyId,
@@ -206,13 +207,15 @@ public class MerchantController {
 
     @Operation(
             summary = "결제 취소 복구 (MERCHANT-004-R)",
-            description = "UNKNOWN 상태의 취소 건을 Bank 상태 조회로 복구한다.")
+            description = "보낸 취소의 결과를 요청 키로 확인한다. UNKNOWN이면 Bank 상태 조회로 복구한다.")
     @PostMapping("/payments/{transactionId}/cancel/recover")
     public ResponseEntity<ApiResponse<PaymentCancelResponse>> recoverCancel(
             @SessionAttribute(SessionAttributeNames.PARTY_ID) Long partyId,
-            @PathVariable Long transactionId) {
+            @PathVariable Long transactionId,
+            @Valid @RequestBody PaymentCancelRecoverRequest request) {
         PaymentCancelResponse response =
-                transactionCommandService.recoverCancel(partyId, transactionId);
+                transactionCommandService.recoverCancel(
+                        partyId, transactionId, request.requestKey());
         return ResponseEntity.ok(
                 ApiResponse.onSuccess(TransactionSuccessCode.CANCEL_RECOVERED, response));
     }

@@ -6,7 +6,6 @@ import family.fisa.hangangpay.domain.transaction.entity.TransactionType;
 import jakarta.persistence.LockModeType;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
-import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Limit;
@@ -173,12 +172,6 @@ public interface TransactionJpaRepository extends JpaRepository<Transaction, Lon
             @Param("threshold") LocalDateTime threshold,
             @Param("maxAttempts") int maxAttempts);
 
-    /** 원거래 UUID를 참조하는 특정 상태/타입 거래 존재 여부 */
-    boolean existsByOriginalTransactionUuidAndTransactionTypeAndStatus(
-            String originalTransactionUuid,
-            TransactionType transactionType,
-            TransactionStatus status);
-
     /** 원거래 UUID를 참조하는 모든 거래(CANCEL) - 만들어진 순서 */
     List<Transaction> findByOriginalTransactionUuidOrderById(String originalTransactionUuid);
 
@@ -191,13 +184,6 @@ public interface TransactionJpaRepository extends JpaRepository<Transaction, Lon
                     + "  family.fisa.hangangpay.domain.transaction.entity.TransactionStatus.SUCCESS")
     BigDecimal sumAllSuccessByType(
             @Param("partyId") Long partyId, @Param("type") TransactionType type);
-
-    /** 복구 가능한 CANCEL 조회 - IN (UNKNOWN, PROCESSING) */
-    @EntityGraph(attributePaths = {"fromParty"})
-    Optional<Transaction> findByOriginalTransactionUuidAndTransactionTypeAndStatusIn(
-            String originalTransactionUuid,
-            TransactionType transactionType,
-            Collection<TransactionStatus> statuses);
 
     @Query(
             "SELECT t FROM Transaction t "

@@ -21,10 +21,12 @@ import family.fisa.hangangpay.domain.transaction.internal.payment.PaymentLockMan
 import family.fisa.hangangpay.domain.transaction.internal.payment.PaymentRateLimiter;
 import family.fisa.hangangpay.domain.transaction.scheduler.UnknownPaymentRecoveryScheduler;
 import family.fisa.hangangpay.global.exception.BusinessException;
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import net.javacrumbs.shedlock.core.LockProvider;
@@ -375,7 +377,10 @@ class BankResponseIntegrationTest {
                                 .executeCancel(
                                         payer.merchantPartyId(),
                                         fixture.transactionId(originalUuid),
-                                        new PaymentCancelRequest(PaymentFixture.PIN))
+                                        new PaymentCancelRequest(
+                                                PaymentFixture.PIN,
+                                                new BigDecimal("10000"),
+                                                UUID.randomUUID().toString()))
                                 .status());
     }
 

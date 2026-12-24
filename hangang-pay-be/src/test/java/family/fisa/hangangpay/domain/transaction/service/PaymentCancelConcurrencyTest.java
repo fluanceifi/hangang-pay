@@ -8,7 +8,9 @@ import family.fisa.hangangpay.client.bank.BankClient;
 import family.fisa.hangangpay.client.bank.dto.CancelRequest;
 import family.fisa.hangangpay.client.bank.dto.CancelResponse;
 import family.fisa.hangangpay.domain.transaction.PaymentFixture;
+import family.fisa.hangangpay.domain.transaction.PaymentFixture.Cancelled;
 import family.fisa.hangangpay.domain.transaction.PaymentFixture.Payer;
+import family.fisa.hangangpay.domain.transaction.code.TransactionErrorCode;
 import family.fisa.hangangpay.domain.transaction.dto.request.PaymentCancelRequest;
 import family.fisa.hangangpay.domain.transaction.entity.TransactionStatus;
 import family.fisa.hangangpay.domain.transaction.internal.cancel.CancelLockManager;
@@ -18,6 +20,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
@@ -29,6 +32,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -42,6 +46,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 @ActiveProfiles({"test", "mysql-test"})
 @Import(PaymentFixture.class)
 @EnabledIfEnvironmentVariable(named = "MYSQL_TEST_URL", matches = "jdbc:mysql:.+")
+@Timeout(120)
 class PaymentCancelConcurrencyTest {
 
     private static final int ROUNDS = 100;
@@ -76,14 +81,14 @@ class PaymentCancelConcurrencyTest {
     }
 
     @Test
-    @DisplayName("같은 결제의 취소 10건이 동시에 와도 은행은 1번만 부른다")
+    @DisplayName("같은 결제의 전액 취소 10건이 동시에 와도 은행은 1번만 부른다")
     void cancel_simultaneously_callsBankOnce() throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(REQUESTS);
 
         for (int round = 0; round < ROUNDS; round++) {
             Payer payer = fixture.savePayer();
-            Long payment = savePayment(payer);
-            simultaneously(pool, () -> cancel(payer, payment));
+            String payment = savePayment(payer);
+            simultaneously(pool, () -> cancel(payer, payment, "10000"));
         }
         pool.shutdown();
 
@@ -91,18 +96,77 @@ class PaymentCancelConcurrencyTest {
         assertThat(bankCalls).hasValue(ROUNDS);
     }
 
-    private Long savePayment(Payer payer) {
-        return fixture.transactionId(
-                fixture.savePayment(payer, TransactionStatus.SUCCESS, LocalDateTime.now()));
+    @Test
+    @DisplayName("10,000원 결제에 3,000원 취소 10건이 동시에 와도 3건만 성공하고, prev가 한 줄로 이어진다")
+    void partialCancel_simultaneously_neverExceedsPayment() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(REQUESTS);
+        int exceeded = 0;
+        int branched = 0;
+        BigDecimal largest = BigDecimal.ZERO;
+
+        for (int round = 0; round < ROUNDS; round++) {
+            Payer payer = fixture.savePayer();
+            String payment = savePayment(payer);
+            simultaneously(pool, () -> cancel(payer, payment, "3000"));
+
+            List<Cancelled> cancels = fixture.successCancels(payment);
+            BigDecimal sum =
+                    cancels.stream()
+                            .map(Cancelled::amount)
+                            .reduce(BigDecimal.ZERO, BigDecimal::add);
+            largest = largest.max(sum);
+            if (sum.compareTo(new BigDecimal("10000")) > 0) {
+                exceeded++;
+            }
+            if (!isOneLine(payment, cancels)) {
+                branched++;
+            }
+        }
+        pool.shutdown();
+
+        log.info(
+                "부분취소 {}회차, 한 번에 {}건: 결제 금액 초과={}, prev가 갈라짐={}, 가장 많이 취소된 금액={}",
+                ROUNDS,
+                REQUESTS,
+                exceeded,
+                branched,
+                largest);
+        assertThat(exceeded).isZero();
+        assertThat(branched).isZero();
+        assertThat(bankCalls).hasValue(ROUNDS * 3);
     }
 
-    private boolean cancel(Payer payer, Long payment) {
-        try {
-            transactionCommandService.executeCancel(
-                    payer.merchantPartyId(), payment, new PaymentCancelRequest(PaymentFixture.PIN));
-            return true;
-        } catch (BusinessException e) {
-            return false;
+    /** 첫 취소는 결제를, 그다음부터는 바로 앞에 성공한 취소를 가리키는지 */
+    private static boolean isOneLine(String payment, List<Cancelled> cancels) {
+        String prev = payment;
+        for (Cancelled cancel : cancels) {
+            if (!prev.equals(cancel.prevTransactionUuid())) {
+                return false;
+            }
+            prev = cancel.transactionUuid();
+        }
+        return true;
+    }
+
+    private String savePayment(Payer payer) {
+        return fixture.savePayment(payer, TransactionStatus.SUCCESS, LocalDateTime.now());
+    }
+
+    /** 처리 중인 취소가 있다고 답하면 끝날 때까지 다시 보낸다. */
+    private boolean cancel(Payer payer, String payment, String amount) {
+        PaymentCancelRequest request =
+                new PaymentCancelRequest(
+                        PaymentFixture.PIN, new BigDecimal(amount), UUID.randomUUID().toString());
+        while (true) {
+            try {
+                transactionCommandService.executeCancel(
+                        payer.merchantPartyId(), fixture.transactionId(payment), request);
+                return true;
+            } catch (BusinessException e) {
+                if (e.getCode() != TransactionErrorCode.CANCEL_ALREADY_PROCESSING) {
+                    return false;
+                }
+            }
         }
     }
 
