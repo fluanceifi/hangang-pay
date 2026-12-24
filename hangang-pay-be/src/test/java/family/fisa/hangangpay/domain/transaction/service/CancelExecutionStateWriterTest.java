@@ -67,22 +67,20 @@ class CancelExecutionStateWriterTest {
         Transaction original = paymentTransaction(MERCHANT_PARTY_ID, TransactionStatus.SUCCESS);
 
         // 2. 전 단계 검증 통과 설정
-        given(
-                        transactionRepository.findDetailByIdAndTypes(
-                                TRANSACTION_ID, List.of(TransactionType.PAYMENT)))
+        given(transactionRepository.findPaymentByIdForUpdate(TRANSACTION_ID))
                 .willReturn(Optional.of(original));
         given(merchantRepository.findByParty_Id(MERCHANT_PARTY_ID))
                 .willReturn(Optional.of(merchant("pin-hash")));
         given(passwordEncoder.matches("123456", "pin-hash")).willReturn(true);
-        given(transactionRepository.existsSuccessCancelFor(TRANSACTION_UUID)).willReturn(false);
         // 3. save는 전달받은 객체를 그대로 반환 (JPA id 채번 생략)
         given(transactionRepository.save(any(Transaction.class)))
                 .willAnswer(invocation -> invocation.getArgument(0));
 
         // 4. 실행
         CancelExecutionPrepared result =
-                cancelExecutionStateWriter.prepareCancel(
-                        MERCHANT_PARTY_ID, TRANSACTION_ID, "123456");
+                cancelExecutionStateWriter
+                        .prepareCancel(MERCHANT_PARTY_ID, TRANSACTION_ID, "123456")
+                        .prepared();
 
         // 5. 취소 방향 검증 - 원본 PAYMENT의 역방향 (가맹점 -> 소비자)
         assertThat(result.fromWalletAddress()).isEqualTo("0x-merchant");
@@ -104,9 +102,7 @@ class CancelExecutionStateWriterTest {
     void prepareCancel_failsWhenMerchantIsNotReceiver() {
         // 1. toParty가 다른 가맹점(OTHER_PARTY_ID)인 거래
         Transaction original = paymentTransaction(OTHER_PARTY_ID, TransactionStatus.SUCCESS);
-        given(
-                        transactionRepository.findDetailByIdAndTypes(
-                                TRANSACTION_ID, List.of(TransactionType.PAYMENT)))
+        given(transactionRepository.findPaymentByIdForUpdate(TRANSACTION_ID))
                 .willReturn(Optional.of(original));
 
         // 2. 현재 세션 가맹점(MERCHANT_PARTY_ID)이 아닌 거래를 취소하려 하면 거부
@@ -123,9 +119,7 @@ class CancelExecutionStateWriterTest {
     void prepareCancel_failsWhenPaymentNotSuccess() {
         // 1. PENDING 상태 거래 - 아직 Bank 실행 전이라 취소 불가
         Transaction original = paymentTransaction(MERCHANT_PARTY_ID, TransactionStatus.PENDING);
-        given(
-                        transactionRepository.findDetailByIdAndTypes(
-                                TRANSACTION_ID, List.of(TransactionType.PAYMENT)))
+        given(transactionRepository.findPaymentByIdForUpdate(TRANSACTION_ID))
                 .willReturn(Optional.of(original));
 
         // 2. 취소 불가 상태 오류 발생
@@ -142,9 +136,7 @@ class CancelExecutionStateWriterTest {
     void prepareCancel_failsWhenPinMismatch() {
         // 1. 유효한 PAYMENT 거래 설정
         Transaction original = paymentTransaction(MERCHANT_PARTY_ID, TransactionStatus.SUCCESS);
-        given(
-                        transactionRepository.findDetailByIdAndTypes(
-                                TRANSACTION_ID, List.of(TransactionType.PAYMENT)))
+        given(transactionRepository.findPaymentByIdForUpdate(TRANSACTION_ID))
                 .willReturn(Optional.of(original));
         given(merchantRepository.findByParty_Id(MERCHANT_PARTY_ID))
                 .willReturn(Optional.of(merchant("pin-hash")));
@@ -158,31 +150,6 @@ class CancelExecutionStateWriterTest {
                                         MERCHANT_PARTY_ID, TRANSACTION_ID, "wrong-pin"))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("code", TransactionErrorCode.INVALID_PAYMENT_PIN);
-    }
-
-    @Test
-    @DisplayName("동일 원본에 SUCCESS CANCEL이 이미 존재하면 재취소가 거부된다")
-    void prepareCancel_failsWhenAlreadyCancelled() {
-        // 1. 유효한 PAYMENT 거래 설정 - PIN까지 통과
-        Transaction original = paymentTransaction(MERCHANT_PARTY_ID, TransactionStatus.SUCCESS);
-        given(
-                        transactionRepository.findDetailByIdAndTypes(
-                                TRANSACTION_ID, List.of(TransactionType.PAYMENT)))
-                .willReturn(Optional.of(original));
-        given(merchantRepository.findByParty_Id(MERCHANT_PARTY_ID))
-                .willReturn(Optional.of(merchant("pin-hash")));
-        given(passwordEncoder.matches("123456", "pin-hash")).willReturn(true);
-        // 2. 이미 SUCCESS CANCEL이 존재
-        given(transactionRepository.existsSuccessCancelFor(TRANSACTION_UUID)).willReturn(true);
-
-        // 3. 이미 취소된 결제 오류 발생
-        assertThatThrownBy(
-                        () ->
-                                cancelExecutionStateWriter.prepareCancel(
-                                        MERCHANT_PARTY_ID, TRANSACTION_ID, "123456"))
-                .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue(
-                        "code", TransactionErrorCode.PAYMENT_ALREADY_CANCELLED);
     }
 
     // ===== completeSuccess =====

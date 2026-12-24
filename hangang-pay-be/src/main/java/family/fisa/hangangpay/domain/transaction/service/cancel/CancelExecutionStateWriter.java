@@ -9,6 +9,7 @@ import family.fisa.hangangpay.domain.transaction.dto.response.PaymentCancelRespo
 import family.fisa.hangangpay.domain.transaction.entity.Transaction;
 import family.fisa.hangangpay.domain.transaction.entity.TransactionStatus;
 import family.fisa.hangangpay.domain.transaction.entity.TransactionType;
+import family.fisa.hangangpay.domain.transaction.internal.cancel.CancelExecutionPreparationResult;
 import family.fisa.hangangpay.domain.transaction.internal.cancel.CancelExecutionPrepared;
 import family.fisa.hangangpay.domain.transaction.repository.TransactionRepository;
 import family.fisa.hangangpay.global.exception.BusinessException;
@@ -38,11 +39,14 @@ public class CancelExecutionStateWriter {
     /**
      * 취소 사전 처리 - 검증 + CANCEL 저장 + 승인번호 + Processing 전환 이 메서드가 커밋되면, Bank 호출 전까지 CANCEL 레코드가 DB에
      * 남아있다. 네트워크 오류 시 스케줄러가 이를 복구하는 대상으로 인식할 수 있음.
+     *
+     * <p>이미 끝났거나 결과를 모르는 취소가 있으면 새로 만들지 않고 그 결과를 돌려준다.
      */
-    public CancelExecutionPrepared prepareCancel(
+    public CancelExecutionPreparationResult prepareCancel(
             Long merchantPartyId, Long transactionId, String paymentPin) {
-        // 1. 원본 PAYMENT 조회 (fromParty, fromWallet, toWallet fetch join 포함)
-        Transaction original = getPaymentTransaction(transactionId);
+        // 1. 원본 PAYMENT를 잠그며 조회 - 같은 결제의 취소는 여기서부터 한 건씩 처리된다.
+        // 반드시 트랜잭션의 첫 조회여야 한다. 다른 조회가 먼저 나가면 그 시점의 데이터만 보여, 방금 끝난 취소를 놓친다.
+        Transaction original = getPaymentTransactionForUpdate(transactionId);
 
         // 2. 가맹점 소유권 검증 - 원본 PAYMENT의 toParty가 현재 가맹점인지 확인
         original.validateMerchantIsReceiver(merchantPartyId);
@@ -57,9 +61,17 @@ public class CancelExecutionStateWriter {
             throw new BusinessException(TransactionErrorCode.INVALID_PAYMENT_PIN);
         }
 
-        // 5. SUCCESS CANCEL 중복 차단 - FAILED는 재시도 허용
-        if (transactionRepository.existsSuccessCancelFor(original.getTransactionUuid())) {
-            throw new BusinessException(TransactionErrorCode.PAYMENT_ALREADY_CANCELLED);
+        // 5. 이미 있는 CANCEL의 상태로 판단 - FAILED만 있으면 다시 취소할 수 있다
+        for (Transaction cancel :
+                transactionRepository.findCancels(original.getTransactionUuid())) {
+            switch (cancel.getStatus()) {
+                case SUCCESS, UNKNOWN -> {
+                    return CancelExecutionPreparationResult.snapshot(currentResponse(cancel));
+                }
+                case PROCESSING ->
+                        throw new BusinessException(TransactionErrorCode.CANCEL_ALREADY_PROCESSING);
+                default -> {}
+            }
         }
 
         // 6.CANCEL 거래 생성 - 방향 (가맹점 -> 소비자)
@@ -78,7 +90,8 @@ public class CancelExecutionStateWriter {
                 original.getTransactionUuid());
 
         // 9. DB 트랜잭션 커밋 후 Bank 호출에 쓸 불변 스냅샷 반환
-        return CancelExecutionPrepared.from(original, saved);
+        return CancelExecutionPreparationResult.prepared(
+                CancelExecutionPrepared.from(original, saved));
     }
 
     /**
@@ -186,6 +199,12 @@ public class CancelExecutionStateWriter {
     }
 
     /** 내부 메소드 */
+    private Transaction getPaymentTransactionForUpdate(Long transactionId) {
+        return transactionRepository
+                .findPaymentByIdForUpdate(transactionId)
+                .orElseThrow(() -> new BusinessException(TransactionErrorCode.PAYMENT_NOT_FOUND));
+    }
+
     private @NonNull Transaction getPaymentTransaction(Long transactionId) {
         return transactionRepository
                 .findDetailByIdAndTypes(transactionId, List.of(TransactionType.PAYMENT))
@@ -209,6 +228,13 @@ public class CancelExecutionStateWriter {
         return merchantRepository
                 .findByParty_Id(merchantPartyId)
                 .orElseThrow(() -> new BusinessException(MerchantErrorCode.MERCHANT_NOT_FOUND));
+    }
+
+    /** DB에 남은 값으로 응답을 만든다. 은행이 확정한 시각은 저장하지 않으므로 SUCCESS가 된 시각을 넣는다. */
+    private PaymentCancelResponse currentResponse(Transaction cancelTx) {
+        return PaymentCancelResponse.from(
+                cancelTx,
+                cancelTx.getStatus() == TransactionStatus.SUCCESS ? cancelTx.getUpdatedAt() : null);
     }
 
     private String makeApvNumber(Long id) {

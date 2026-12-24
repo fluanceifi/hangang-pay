@@ -14,8 +14,6 @@ import family.fisa.hangangpay.domain.transaction.code.TransactionErrorCode;
 import family.fisa.hangangpay.domain.transaction.dto.request.PaymentCancelRequest;
 import family.fisa.hangangpay.domain.transaction.dto.request.PaymentExecuteRequest;
 import family.fisa.hangangpay.domain.transaction.entity.TransactionStatus;
-import family.fisa.hangangpay.domain.transaction.internal.cancel.CancelIdempotencyDecision;
-import family.fisa.hangangpay.domain.transaction.internal.cancel.CancelIdempotencyStore;
 import family.fisa.hangangpay.domain.transaction.internal.cancel.CancelLockManager;
 import family.fisa.hangangpay.domain.transaction.internal.payment.PaymentIdempotencyDecision;
 import family.fisa.hangangpay.domain.transaction.internal.payment.PaymentIdempotencyStore;
@@ -73,7 +71,6 @@ class BankResponseIntegrationTest {
     @MockitoBean private PaymentIdempotencyStore paymentIdempotencyStore;
     @MockitoBean private PaymentRateLimiter paymentRateLimiter;
     @MockitoBean private CancelLockManager cancelLockManager;
-    @MockitoBean private CancelIdempotencyStore cancelIdempotencyStore;
 
     private Payer payer;
 
@@ -102,8 +99,6 @@ class BankResponseIntegrationTest {
                 .willReturn(PaymentIdempotencyDecision.newRequest());
         given(cancelLockManager.withCancelLock(any(), any()))
                 .willAnswer(invocation -> invocation.<Supplier<?>>getArgument(1).get());
-        given(cancelIdempotencyStore.beginCancel(any(), any()))
-                .willReturn(CancelIdempotencyDecision.newRequest());
         payer = fixture.savePayer();
     }
 

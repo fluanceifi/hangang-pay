@@ -7,5 +7,7 @@ public interface PaymentRateLimiter {
 
     void checkRecoveryRateLimit(Long partyId, String transactionUuid);
 
+    void checkCancelRateLimit(Long merchantPartyId);
+
     void checkBankOutboundRateLimit();
 }

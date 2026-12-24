@@ -3,13 +3,11 @@ package family.fisa.hangangpay.domain.transaction.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.inOrder;
-import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -31,11 +29,9 @@ import family.fisa.hangangpay.domain.transaction.dto.response.PaymentIntentRespo
 import family.fisa.hangangpay.domain.transaction.entity.Transaction;
 import family.fisa.hangangpay.domain.transaction.entity.TransactionStatus;
 import family.fisa.hangangpay.domain.transaction.entity.TransactionType;
+import family.fisa.hangangpay.domain.transaction.internal.cancel.CancelExecutionPreparationResult;
 import family.fisa.hangangpay.domain.transaction.internal.cancel.CancelExecutionPrepared;
-import family.fisa.hangangpay.domain.transaction.internal.cancel.CancelIdempotencyDecision;
-import family.fisa.hangangpay.domain.transaction.internal.cancel.CancelIdempotencyStore;
 import family.fisa.hangangpay.domain.transaction.internal.cancel.CancelLockManager;
-import family.fisa.hangangpay.domain.transaction.internal.cancel.CancelRequestHashGenerator;
 import family.fisa.hangangpay.domain.transaction.internal.payment.*;
 import family.fisa.hangangpay.domain.transaction.repository.TransactionRepository;
 import family.fisa.hangangpay.domain.transaction.service.cancel.CancelExecutionStateWriter;
@@ -88,9 +84,7 @@ class TransactionCommandServiceTest {
     @Mock private PaymentIntentWriter paymentIntentWriter;
     @Mock private PaymentExecutionStateWriter paymentExecutionStateWriter;
     @Mock private CancelExecutionStateWriter cancelExecutionStateWriter;
-    @Mock private CancelIdempotencyStore cancelIdempotencyStore;
     @Mock private CancelLockManager cancelLockManager;
-    @Mock private CancelRequestHashGenerator cancelRequestHashGenerator;
 
     private TransactionCommandService transactionCommandService;
 
@@ -103,17 +97,10 @@ class TransactionCommandServiceTest {
                         paymentIdempotencyStore,
                         paymentLockManager,
                         paymentRateLimiter,
-                        cancelIdempotencyStore,
                         cancelLockManager,
                         paymentIntentWriter,
                         paymentExecutionStateWriter,
-                        cancelExecutionStateWriter,
-                        cancelRequestHashGenerator);
-
-        // 취소 멱등 해시 생성기는 비-null 해시를 반환해야 beginCancel(anyString, anyString) 매칭이 성립한다.
-        lenient()
-                .when(cancelRequestHashGenerator.generate(anyString(), anyLong()))
-                .thenReturn(REQUEST_HASH);
+                        cancelExecutionStateWriter);
     }
 
     @Test
@@ -686,10 +673,8 @@ class TransactionCommandServiceTest {
                 .willReturn(Optional.of(paymentTransaction(TransactionStatus.SUCCESS)));
         given(cancelLockManager.withCancelLock(anyString(), any()))
                 .willAnswer(inv -> ((Supplier<?>) inv.getArgument(1)).get());
-        given(cancelIdempotencyStore.beginCancel(anyString(), anyString()))
-                .willReturn(CancelIdempotencyDecision.newRequest());
         given(cancelExecutionStateWriter.prepareCancel(MERCHANT_PARTY_ID, TRANSACTION_ID, "123456"))
-                .willReturn(prepared);
+                .willReturn(CancelExecutionPreparationResult.prepared(prepared));
         given(bankClient.cancel(prepared.toBankCancelRequest())).willReturn(bankResponse);
         given(
                         cancelExecutionStateWriter.completeSuccess(
@@ -715,8 +700,6 @@ class TransactionCommandServiceTest {
                 .willReturn(Optional.of(paymentTransaction(TransactionStatus.SUCCESS)));
         given(cancelLockManager.withCancelLock(anyString(), any()))
                 .willAnswer(inv -> ((Supplier<?>) inv.getArgument(1)).get());
-        given(cancelIdempotencyStore.beginCancel(anyString(), anyString()))
-                .willReturn(CancelIdempotencyDecision.newRequest());
         given(cancelExecutionStateWriter.prepareCancel(OTHER_PARTY_ID, TRANSACTION_ID, "123456"))
                 .willThrow(new BusinessException(TransactionErrorCode.PAYMENT_CANCEL_FORBIDDEN));
 
@@ -739,8 +722,6 @@ class TransactionCommandServiceTest {
                 .willReturn(Optional.of(paymentTransaction(TransactionStatus.SUCCESS)));
         given(cancelLockManager.withCancelLock(anyString(), any()))
                 .willAnswer(inv -> ((Supplier<?>) inv.getArgument(1)).get());
-        given(cancelIdempotencyStore.beginCancel(anyString(), anyString()))
-                .willReturn(CancelIdempotencyDecision.newRequest());
         given(cancelExecutionStateWriter.prepareCancel(MERCHANT_PARTY_ID, TRANSACTION_ID, "123456"))
                 .willThrow(new BusinessException(TransactionErrorCode.PAYMENT_NOT_CANCELLABLE));
 
@@ -763,8 +744,6 @@ class TransactionCommandServiceTest {
                 .willReturn(Optional.of(paymentTransaction(TransactionStatus.SUCCESS)));
         given(cancelLockManager.withCancelLock(anyString(), any()))
                 .willAnswer(inv -> ((Supplier<?>) inv.getArgument(1)).get());
-        given(cancelIdempotencyStore.beginCancel(anyString(), anyString()))
-                .willReturn(CancelIdempotencyDecision.newRequest());
         given(cancelExecutionStateWriter.prepareCancel(MERCHANT_PARTY_ID, TRANSACTION_ID, "123456"))
                 .willThrow(new BusinessException(TransactionErrorCode.PAYMENT_ALREADY_CANCELLED));
 
@@ -806,10 +785,8 @@ class TransactionCommandServiceTest {
                 .willReturn(Optional.of(paymentTransaction(TransactionStatus.SUCCESS)));
         given(cancelLockManager.withCancelLock(anyString(), any()))
                 .willAnswer(inv -> ((Supplier<?>) inv.getArgument(1)).get());
-        given(cancelIdempotencyStore.beginCancel(anyString(), anyString()))
-                .willReturn(CancelIdempotencyDecision.newRequest());
         given(cancelExecutionStateWriter.prepareCancel(MERCHANT_PARTY_ID, TRANSACTION_ID, "123456"))
-                .willReturn(prepared);
+                .willReturn(CancelExecutionPreparationResult.prepared(prepared));
         // 3. Bank 네트워크 오류 — 요청이 도달했는지 알 수 없다
         given(bankClient.cancel(prepared.toBankCancelRequest()))
                 .willThrow(new ResourceAccessException("connection timed out"));
@@ -829,7 +806,6 @@ class TransactionCommandServiceTest {
         // 타임아웃은 재시도 대상 → bank 호출 2회 후에도 미해결이면 UNKNOWN
         verify(bankClient, times(2)).cancel(prepared.toBankCancelRequest());
         verify(cancelExecutionStateWriter).markUnknown(CANCEL_UUID);
-        verify(cancelIdempotencyStore).completeCancel(TRANSACTION_UUID, unknownResponse);
         verify(cancelExecutionStateWriter, never()).completeSuccess(any(), any(), any(), any());
     }
 
@@ -848,10 +824,8 @@ class TransactionCommandServiceTest {
                 .willReturn(Optional.of(paymentTransaction(TransactionStatus.SUCCESS)));
         given(cancelLockManager.withCancelLock(anyString(), any()))
                 .willAnswer(inv -> ((Supplier<?>) inv.getArgument(1)).get());
-        given(cancelIdempotencyStore.beginCancel(anyString(), anyString()))
-                .willReturn(CancelIdempotencyDecision.newRequest());
         given(cancelExecutionStateWriter.prepareCancel(MERCHANT_PARTY_ID, TRANSACTION_ID, "123456"))
-                .willReturn(prepared);
+                .willReturn(CancelExecutionPreparationResult.prepared(prepared));
         given(bankClient.cancel(prepared.toBankCancelRequest()))
                 .willThrow(bankError(422, "Unprocessable Entity", "TRANSACTION_ALREADY_FAILED"));
 
@@ -867,7 +841,6 @@ class TransactionCommandServiceTest {
         verify(bankClient).cancel(prepared.toBankCancelRequest()); // 재시도 없음(종단)
         verify(cancelExecutionStateWriter).completeFailed(CANCEL_UUID);
         verify(cancelExecutionStateWriter, never()).completeSuccess(any(), any(), any(), any());
-        verify(cancelIdempotencyStore, never()).completeCancel(any(), any());
     }
 
     // ===== recover =====
@@ -892,7 +865,6 @@ class TransactionCommandServiceTest {
                 .prepareRecovery(MERCHANT_PARTY_ID, TRANSACTION_ID);
         inOrder.verify(bankClient).getTransactionStatus(CANCEL_UUID);
         inOrder.verify(cancelExecutionStateWriter).applyRecoveryResult(CANCEL_UUID, bankStatus);
-        verify(cancelIdempotencyStore).completeCancel(TRANSACTION_UUID, expected);
     }
 
     @Test
@@ -909,7 +881,6 @@ class TransactionCommandServiceTest {
                 transactionCommandService.recoverCancel(MERCHANT_PARTY_ID, TRANSACTION_ID);
 
         assertThat(response).isSameAs(expected);
-        verify(cancelIdempotencyStore, never()).completeCancel(any(), any());
     }
 
     @Test
@@ -926,7 +897,6 @@ class TransactionCommandServiceTest {
                 transactionCommandService.recoverCancel(MERCHANT_PARTY_ID, TRANSACTION_ID);
 
         assertThat(response).isSameAs(expected);
-        verify(cancelIdempotencyStore, never()).completeCancel(any(), any());
     }
 
     @Test
@@ -962,8 +932,8 @@ class TransactionCommandServiceTest {
     }
 
     @Test
-    @DisplayName("Bank 서버 오류(RestClientResponseException) 시 CANCEL이 UNKNOWN으로 저장되고 snapshot이 적재된다")
-    void executeCancel_bankServerError_marksUnknownAndStoresSnapshot() {
+    @DisplayName("Bank 서버 오류(RestClientResponseException) 시 CANCEL이 UNKNOWN으로 저장된다")
+    void executeCancel_bankServerError_marksUnknown() {
         // 1. prepareCancel 정상 완료
         CancelExecutionPrepared prepared =
                 new CancelExecutionPrepared(
@@ -986,10 +956,8 @@ class TransactionCommandServiceTest {
                 .willReturn(Optional.of(paymentTransaction(TransactionStatus.SUCCESS)));
         given(cancelLockManager.withCancelLock(anyString(), any()))
                 .willAnswer(inv -> ((Supplier<?>) inv.getArgument(1)).get());
-        given(cancelIdempotencyStore.beginCancel(anyString(), anyString()))
-                .willReturn(CancelIdempotencyDecision.newRequest());
         given(cancelExecutionStateWriter.prepareCancel(MERCHANT_PARTY_ID, TRANSACTION_ID, "123456"))
-                .willReturn(prepared);
+                .willReturn(CancelExecutionPreparationResult.prepared(prepared));
         // 3. Bank 5xx
         given(bankClient.cancel(prepared.toBankCancelRequest()))
                 .willThrow(
@@ -1005,9 +973,7 @@ class TransactionCommandServiceTest {
         assertThat(response).isSameAs(unknownResponse);
         assertThat(response.status()).isEqualTo(TransactionStatus.UNKNOWN);
 
-        // 5. snapshot 적재 검증 — markCancelStatus가 아니라 completeCancel
         verify(cancelExecutionStateWriter).markUnknown(CANCEL_UUID);
-        verify(cancelIdempotencyStore).completeCancel(TRANSACTION_UUID, unknownResponse);
         verify(cancelExecutionStateWriter, never()).completeSuccess(any(), any(), any(), any());
     }
 

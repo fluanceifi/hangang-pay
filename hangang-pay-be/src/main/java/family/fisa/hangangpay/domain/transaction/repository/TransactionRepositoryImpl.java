@@ -37,6 +37,12 @@ public class TransactionRepositoryImpl implements TransactionRepository {
         return jpaRepository.findById(id);
     }
 
+    /** 결제 행을 잠그며 조회 */
+    @Override
+    public Optional<Transaction> findPaymentByIdForUpdate(Long id) {
+        return jpaRepository.findByIdAndTransactionTypeForUpdate(id, TransactionType.PAYMENT);
+    }
+
     /** 비즈니스 식별자(UUID)로 거래 단건 조회 */
     @Override
     public Optional<Transaction> findByTransactionUuid(String transactionUuid) {
@@ -173,9 +179,8 @@ public class TransactionRepositoryImpl implements TransactionRepository {
     }
 
     @Override
-    public boolean existsSuccessCancelFor(String originalTransactionUuid) {
-        return jpaRepository.existsByOriginalTransactionUuidAndTransactionTypeAndStatus(
-                originalTransactionUuid, TransactionType.CANCEL, TransactionStatus.SUCCESS);
+    public List<Transaction> findCancels(String originalTransactionUuid) {
+        return jpaRepository.findByOriginalTransactionUuidOrderById(originalTransactionUuid);
     }
 
     @Override

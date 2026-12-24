@@ -61,12 +61,10 @@ public class TransactionCommandService {
     private final PaymentIdempotencyStore paymentIdempotencyStore;
     private final PaymentLockManager paymentLockManager;
     private final PaymentRateLimiter paymentRateLimiter;
-    private final CancelIdempotencyStore cancelIdempotencyStore;
     private final CancelLockManager cancelLockManager;
     private final PaymentIntentWriter paymentIntentWriter;
     private final PaymentExecutionStateWriter paymentExecutionStateWriter;
     private final CancelExecutionStateWriter cancelExecutionStateWriter;
-    private final CancelRequestHashGenerator cancelRequestHashGenerator;
 
     /** 같은 요청이 동시에 와도 결제는 한 건만 저장되고, 모두 같은 번호를 받는다. */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -106,15 +104,16 @@ public class TransactionCommandService {
     public PaymentCancelResponse executeCancel(
             Long merchantPartyId, Long transactionId, PaymentCancelRequest request) {
 
-        /** 1. Lock 확보 - cancelUuid는 prepareCancel 내부에서 생성됨, originalTrnasacitonUuid 사용 */
+        /** 1. 요청 제한 - PIN을 끝없이 넣어 볼 수 없게 한다. PIN을 틀린 요청도 한도를 쓴다. */
+        paymentRateLimiter.checkCancelRateLimit(merchantPartyId);
+
+        /** 2. Lock 확보 - cancelUuid는 prepareCancel 내부에서 생성됨, originalTrnasacitonUuid 사용 */
         String originalTransactionUuid = getTransactionUuid(transactionId);
 
-        /** 2. 분산 락 - 같은 originalPaymentUuid 취소가 동시에 두 건 진입하지 못하게 차단 */
+        /** 3. 분산 락 - 같은 originalPaymentUuid 취소가 동시에 두 건 진입하지 못하게 차단 */
         return cancelLockManager.withCancelLock(
                 originalTransactionUuid,
-                () ->
-                        doExecuteCancel(
-                                merchantPartyId, transactionId, originalTransactionUuid, request));
+                () -> doExecuteCancel(merchantPartyId, transactionId, request));
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -227,66 +226,40 @@ public class TransactionCommandService {
     }
 
     private PaymentCancelResponse doExecuteCancel(
-            Long merchantPartyId,
-            Long transactionId,
-            String originalTransactionUuid,
-            PaymentCancelRequest request) {
-        /** 1. 멱등성 판정 */
-        String requestHash =
-                cancelRequestHashGenerator.generate(originalTransactionUuid, merchantPartyId);
-
-        CancelIdempotencyDecision decision =
-                cancelIdempotencyStore.beginCancel(originalTransactionUuid, requestHash);
-
-        if (decision.type() == CancelIdempotencyDecisionType.RETURN_SNAPSHOT) {
-            return decision.responseSnapshot();
-        }
-
-        if (decision.type() == CancelIdempotencyDecisionType.ALREADY_FAILED) {
-            throw new BusinessException(TransactionErrorCode.CANCEL_ALREADY_FAILED);
-        }
-
-        if (decision.type() == CancelIdempotencyDecisionType.PROCESSING) {
-            throw new BusinessException(TransactionErrorCode.CANCEL_ALREADY_PROCESSING);
-        }
-        if (decision.type() == CancelIdempotencyDecisionType.CONFLICT) {
-            throw new BusinessException(TransactionErrorCode.IDEMPOTENCY_CONFLICT);
-        }
-
-        /** 2. 검증 + CANCEL 저장 + Processing - REQUIRES_NEW 트랜잭션으로 커밋 */
-        CancelExecutionPrepared prepared =
+            Long merchantPartyId, Long transactionId, PaymentCancelRequest request) {
+        /** 1. 검증 + CANCEL 저장 + Processing - REQUIRES_NEW 트랜잭션으로 커밋 */
+        CancelExecutionPreparationResult result =
                 cancelExecutionStateWriter.prepareCancel(
                         merchantPartyId, transactionId, request.paymentPin());
 
-        /** 3. BANK 취소 호출 - DB 트랜잭션 밖에서 실행 */
+        if (result.hasSnapshot()) {
+            return result.responseSnapshot();
+        }
+
+        CancelExecutionPrepared prepared = result.prepared();
+
+        /** 2. BANK 취소 호출 - DB 트랜잭션 밖에서 실행 */
         BankOutcome<CancelResponse> outcome =
                 callBankWithRetry(
                         () -> bankClient.cancel(prepared.toBankCancelRequest()),
                         CANCEL_BANK_FAIL_CODE_MAP,
                         TransactionErrorCode.CANCEL_FAILED);
 
-        /** 4. 결과 분류 및 상태 반영 */
-        PaymentCancelResponse response =
-                switch (outcome.type()) {
-                    case SUCCESS ->
-                            cancelExecutionStateWriter.completeSuccess(
-                                    prepared.cancelTransactionUuid(),
-                                    null,
-                                    null,
-                                    outcome.value().confirmedAt());
-                    case UNKNOWN ->
-                            cancelExecutionStateWriter.markUnknown(
-                                    prepared.cancelTransactionUuid());
-                    case TERMINAL_FAILED -> {
-                        cancelExecutionStateWriter.completeFailed(prepared.cancelTransactionUuid());
-                        throw new BusinessException(outcome.errorCode());
-                    }
-                };
-
-        /** 5. 멱등성 snapshot 저장 */
-        cancelIdempotencyStore.completeCancel(originalTransactionUuid, response);
-
-        return response;
+        /** 3. 결과 분류 및 상태 반영 */
+        return switch (outcome.type()) {
+            case SUCCESS ->
+                    cancelExecutionStateWriter.completeSuccess(
+                            prepared.cancelTransactionUuid(),
+                            null,
+                            null,
+                            outcome.value().confirmedAt());
+            case UNKNOWN ->
+                    cancelExecutionStateWriter.markUnknown(prepared.cancelTransactionUuid());
+            case TERMINAL_FAILED -> {
+                cancelExecutionStateWriter.completeFailed(prepared.cancelTransactionUuid());
+                throw new BusinessException(outcome.errorCode());
+            }
+        };
     }
 
     private PaymentCancelResponse doRecoverCancel(Long merchantPartyId, Long transactionId) {
@@ -305,12 +278,8 @@ public class TransactionCommandService {
             throw e;
         }
 
-        // 종단으로 끝났으면 Redis 멱등 record 정리
-        if (response.status() == TransactionStatus.SUCCESS) {
-            cancelIdempotencyStore.completeCancel(prepared.originalTransactionUuid(), response);
-        } else if (response.status() == TransactionStatus.FAILED) {
-            cancelIdempotencyStore.failCancel(prepared.originalTransactionUuid());
-        } else {
+        if (response.status() != TransactionStatus.SUCCESS
+                && response.status() != TransactionStatus.FAILED) {
             // 아직 결과를 모른다 → 시도 횟수만 올리고 다음 주기에 다시 조회한다
             cancelExecutionStateWriter.incrementRecoveryAttempt(cancelUuid);
         }

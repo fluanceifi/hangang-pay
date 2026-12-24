@@ -118,6 +118,19 @@ FAILED 시 내려가는 정규화 에러 코드:
 | `FAILED` | `422 PAYMENT_ALREADY_FAILED` |
 | `EXPIRED` | `410 PAYMENT_INTENT_EXPIRED` |
 
+### 결제를 다시 취소했을 때
+
+다시 취소해도 되는지는 그 결제에 이미 있는 취소의 DB 상태로 판단한다. PIN을 틀리거나 권한이 없어 거절된 요청은 아무것도 저장하지 않으므로, 이어지는 취소를 막지 않는다.
+
+| 이미 있는 취소 | 응답 |
+| --- | --- |
+| 없음, 모두 `FAILED` | 새로 취소한다 |
+| `PROCESSING` | `409 CANCEL_ALREADY_PROCESSING` |
+| `UNKNOWN` | 은행을 부르지 않고 `UNKNOWN` 결과. 복구 API로 확인한다 |
+| `SUCCESS` | 은행을 부르지 않고 성공 결과 |
+
+결제 취소는 가맹점 한 곳이 10분에 20회까지 요청할 수 있다. PIN을 틀린 요청도 한도를 쓰고, 넘으면 PIN을 확인하지 않고 `429 PAYMENT_RATE_LIMIT_EXCEEDED`로 답한다.
+
 ### 상태 복구(Recovery)
 
 `UNKNOWN`/`PROCESSING`으로 남은 거래는 복구 API로 은행 상태를 재조회해 종단 상태(`SUCCESS`/`FAILED`)로 수렴시킨다. 재실행이 아니라 **조회(`getStatus`) 기반 확정**이다.

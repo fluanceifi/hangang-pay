@@ -113,6 +113,26 @@ class RedisPaymentRateLimiterTest {
     }
 
     @Test
+    @DisplayName("cancel rate limit은 가맹점마다 10분에 20번이고, 거절되면 PAYMENT_RATE_LIMIT_EXCEEDED 예외가 발생한다")
+    void checkCancelRateLimit_deniedThrowsRateLimitExceeded() {
+        given(
+                        redisTemplate.execute(
+                                any(RedisScript.class),
+                                eq(List.of("payment:rate:cancel:" + MERCHANT_PARTY_ID)),
+                                anyString(), // now_ms
+                                eq("600000"), // window_ms = 10분
+                                eq("20"), // limit
+                                anyString(), // member
+                                anyString())) // ttl_ms
+                .willReturn(0L);
+
+        assertThatThrownBy(() -> rateLimiter.checkCancelRateLimit(MERCHANT_PARTY_ID))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue(
+                        "code", TransactionErrorCode.PAYMENT_RATE_LIMIT_EXCEEDED);
+    }
+
+    @Test
     @DisplayName("bank outbound rate limit이 거절되면 PAYMENT_RATE_LIMIT_EXCEEDED 예외가 발생한다")
     void checkBankOutboundRateLimit_deniedThrowsRateLimitExceeded() {
         given(

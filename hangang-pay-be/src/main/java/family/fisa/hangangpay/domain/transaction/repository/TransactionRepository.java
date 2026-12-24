@@ -19,6 +19,9 @@ public interface TransactionRepository {
 
     Optional<Transaction> findById(Long id);
 
+    /** 결제 행을 잠그며 조회 - 같은 결제의 취소를 한 건씩 처리하는 데 쓴다 */
+    Optional<Transaction> findPaymentByIdForUpdate(Long id);
+
     /** 비즈니스 식별자(transaction_uuid)로 단건 조회 - CANCEL 시 원본 PAYMENT 조회용 */
     Optional<Transaction> findByTransactionUuid(String transactionUuid);
 
@@ -82,8 +85,8 @@ public interface TransactionRepository {
     /** 특정 거래 유형의 SUCCESS 누적 금액 (전체 기간) */
     BigDecimal sumAllSuccessByType(Long partyId, TransactionType type);
 
-    /** 원본 PAYMENT의 SUCCESS + CANCEL 존재 여부 확인 - 재취소 방지용 */
-    boolean existsSuccessCancelFor(String originalTransactionUuid);
+    /** 원본 PAYMENT의 모든 CANCEL - 만들어진 순서 */
+    List<Transaction> findCancels(String originalTransactionUuid);
 
     /** 복구 가능한 CANCEL 조회 - CANCEL + status = UNKNOWN */
     Optional<Transaction> findRecoverableCancelByOriginalTransactionUuid(
