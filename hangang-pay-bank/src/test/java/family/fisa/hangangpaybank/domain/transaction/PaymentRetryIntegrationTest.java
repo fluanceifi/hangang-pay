@@ -73,13 +73,9 @@ class PaymentRetryIntegrationTest {
     @DisplayName("취소: 잔액이 부족해 실패한 번호를 다시 보내면 422로 답한다")
     void cancel_retryAfterRefusal_answersAlreadyFailed() throws Exception {
         given(contractCallService.isMerchant(any())).willReturn(true);
-        CancelRequest request =
-                new CancelRequest(
-                        UUID.randomUUID().toString(),
-                        UUID.randomUUID().toString(),
-                        fixture.saveWallet(0),
-                        fixture.saveWallet(0),
-                        BigDecimal.valueOf(AMOUNT));
+        String merchant = fixture.saveWallet(0);
+        CancelRequest request = cancelOf(paid(fixture.saveWallet(AMOUNT), merchant));
+        paid(merchant, fixture.saveWallet(0));
 
         send("cancel", request)
                 .andExpect(status().isBadRequest())
@@ -94,7 +90,31 @@ class PaymentRetryIntegrationTest {
     @DisplayName("결제: 같은 번호 두 개가 겹치면 한 번만 출금하고, 나머지에는 거절(4xx)로 답하지 않는다")
     void payment_overlappingRetry_movesMoneyOnceAndNeverAnswersRefusal(long balance)
             throws Exception {
-        // 두 요청 모두 '처리한 적 없는 번호'임을 확인한 뒤에 출금으로 넘어가게 맞춘다
+        String from = fixture.saveWallet(balance);
+
+        List<Integer> statuses = sendOverlapping("payment", payment(from, fixture.saveWallet(0)));
+
+        assertThat(statuses).containsOnlyOnce(200);
+        assertThat(statuses).noneMatch(PaymentRetryIntegrationTest::isRefusal);
+        assertThat(fixture.balance(from)).isEqualTo(balance - AMOUNT);
+    }
+
+    @Test
+    @DisplayName("취소: 같은 번호 두 개가 겹치면 한 번만 돌려주고, 나머지에는 거절(4xx)로 답하지 않는다")
+    void cancel_overlappingRetry_movesMoneyOnceAndNeverAnswersRefusal() throws Exception {
+        given(contractCallService.isMerchant(any())).willReturn(true);
+        String user = fixture.saveWallet(AMOUNT);
+        CancelRequest request = cancelOf(paid(user, fixture.saveWallet(5 * AMOUNT)));
+
+        List<Integer> statuses = sendOverlapping("cancel", request);
+
+        assertThat(statuses).containsOnlyOnce(200);
+        assertThat(statuses).noneMatch(PaymentRetryIntegrationTest::isRefusal);
+        assertThat(fixture.balance(user)).isEqualTo(AMOUNT);
+    }
+
+    /** 두 요청 모두 '처리한 적 없는 번호'임을 확인한 뒤에 돈을 움직이도록 맞춰 보낸다. */
+    private List<Integer> sendOverlapping(String path, Object request) throws Exception {
         CyclicBarrier bothChecked = new CyclicBarrier(2);
         given(contractCallService.isMerchant(any()))
                 .willAnswer(
@@ -102,18 +122,32 @@ class PaymentRetryIntegrationTest {
                             bothChecked.await(5, TimeUnit.SECONDS);
                             return true;
                         });
-        String from = fixture.saveWallet(balance);
-        PaymentRequest request = payment(from, fixture.saveWallet(0));
-
         ExecutorService pool = Executors.newFixedThreadPool(2);
-        Future<Integer> first = pool.submit(() -> statusOf("payment", request));
-        Future<Integer> second = pool.submit(() -> statusOf("payment", request));
+        Future<Integer> first = pool.submit(() -> statusOf(path, request));
+        Future<Integer> second = pool.submit(() -> statusOf(path, request));
         List<Integer> statuses = List.of(first.get(), second.get());
         pool.shutdown();
+        return statuses;
+    }
 
-        assertThat(statuses).containsOnlyOnce(200);
-        assertThat(statuses).noneMatch(status -> status >= 400 && status < 500 && status != 409);
-        assertThat(fixture.balance(from)).isEqualTo(balance - AMOUNT);
+    /** 플랫폼이 실패로 확정하는 응답인지. 409는 아직 처리 중이라는 뜻이라 확정하지 않는다. */
+    private static boolean isRefusal(int status) {
+        return status >= 400 && status < 500 && status != 409;
+    }
+
+    private PaymentRequest paid(String from, String to) throws Exception {
+        PaymentRequest request = payment(from, to);
+        send("payment", request).andExpect(status().isOk());
+        return request;
+    }
+
+    private CancelRequest cancelOf(PaymentRequest payment) {
+        return new CancelRequest(
+                UUID.randomUUID().toString(),
+                payment.transactionUuid(),
+                payment.toWalletAddress(),
+                payment.fromWalletAddress(),
+                payment.amount());
     }
 
     private PaymentRequest payment(String from, String to) {

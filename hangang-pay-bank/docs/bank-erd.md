@@ -54,6 +54,7 @@ Table bank_wallet {
 Table wallet_ledger {
   id bigint [pk, increment, note: '식별자']
   transaction_uuid varchar(36) [not null, note: '거래 식별자 (BE transactionUuid)']
+  original_transaction_uuid varchar(36) [note: '취소한 결제의 transaction_uuid (성공한 취소에만 남김)']
   bank_wallet_id bigint [not null, ref: > bank_wallet.id, note: '대상 지갑']
   direction varchar(10) [not null, note: 'DEBIT(출금) / CREDIT(입금)']
   status varchar(20) [not null, note: 'PENDING / SUCCESS / FAILED']
@@ -64,6 +65,7 @@ Table wallet_ledger {
 
   indexes {
     (transaction_uuid, bank_wallet_id) [unique, note: '복식부기 idempotency 키']
+    original_transaction_uuid [note: '한 결제에서 취소된 금액의 합을 조회']
   }
 }
 
