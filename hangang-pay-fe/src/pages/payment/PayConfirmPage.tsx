@@ -6,6 +6,7 @@ import { fetchWalletBalance } from '@/api/wallet'
 import { ApiError } from '@/api/client'
 import { formatWon } from '@/lib/format'
 import { resolveBackDestination } from '@/lib/navigation'
+import { createUuid } from '@/lib/uuid'
 import { BackspaceIcon, BackTitleHeader, Button, Toast, type ToastState } from '@/components/common'
 
 interface LocationState {
@@ -28,6 +29,8 @@ export function PayConfirmPage() {
   const [amountStr, setAmountStr] = useState(
     locationState?.amount != null ? String(locationState.amount) : ''
   )
+  // 연결이 끊겨 다시 눌러도 같은 결제로 알아보도록 금액이 그대로면 같은 키를 보낸다.
+  const [requestKey, setRequestKey] = useState(createUuid)
   const [toast, setToast] = useState<ToastState | null>(
     processingError ? { message: processingError, variant: 'error' } : null
   )
@@ -75,6 +78,7 @@ export function PayConfirmPage() {
 
   function handleKey(key: string) {
     if (intentMutation.isPending) return
+    setRequestKey(createUuid())
     if (key === '⌫') {
       setAmountStr((p) => p.slice(0, -1))
       return
@@ -92,6 +96,7 @@ export function PayConfirmPage() {
     intentMutation.mutate({
       merchantPartyId: merchantQuery.data.partyId,
       amount,
+      requestKey,
     })
   }
 

@@ -19,6 +19,8 @@ export interface PaymentIntentResponse {
 export function createPaymentIntent(body: {
   merchantPartyId: number
   amount: number
+  // 결제창이 만든 키. 같은 키로 다시 보내면 서버가 같은 결제로 알아본다.
+  requestKey: string
 }): Promise<PaymentIntentResponse> {
   return apiFetch<PaymentIntentResponse>('/payment/intents', {
     method: 'POST',

@@ -21,6 +21,10 @@ export const ApiErrorCode = {
   EXCHANGE_IN_PROGRESS: 'EXCHANGE_IN_PROGRESS',
   EXCHANGE_ALREADY_FAILED: 'EXCHANGE_ALREADY_FAILED',
   INVALID_PAYMENT_PIN: 'INVALID_PAYMENT_PIN',
+
+  PAYMENT_ALREADY_PROCESSING: 'PAYMENT_ALREADY_PROCESSING',
+  PAYMENT_FAILED: 'PAYMENT_FAILED',
+  PAYMENT_NOT_RECOVERABLE: 'PAYMENT_NOT_RECOVERABLE',
 } as const
 
 export type ApiErrorCode = (typeof ApiErrorCode)[keyof typeof ApiErrorCode]
@@ -48,6 +52,10 @@ export const apiErrorMessages: Record<ApiErrorCode, string> = {
   [ApiErrorCode.EXCHANGE_IN_PROGRESS]: '이미 진행 중인 환불이 있습니다',
   [ApiErrorCode.EXCHANGE_ALREADY_FAILED]: '이미 실패한 환불입니다. 다시 시도해 주세요',
   [ApiErrorCode.INVALID_PAYMENT_PIN]: 'PIN이 올바르지 않습니다',
+
+  [ApiErrorCode.PAYMENT_ALREADY_PROCESSING]: '이미 처리 중인 결제 요청입니다.',
+  [ApiErrorCode.PAYMENT_FAILED]: '결제 처리에 실패했습니다.',
+  [ApiErrorCode.PAYMENT_NOT_RECOVERABLE]: '결제되지 않았습니다. 다시 시도해 주세요.',
 }
 
 // 타입 가드
