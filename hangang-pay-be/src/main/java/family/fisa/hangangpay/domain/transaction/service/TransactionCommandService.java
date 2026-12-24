@@ -129,7 +129,11 @@ public class TransactionCommandService {
     private PaymentExecutionResponse doExecutePayment(
             Long userId, Long partyId, String transactionUuid, PaymentExecuteRequest request) {
 
-        /** 1. 거래 조회/검증, PROCESSING 저장 */
+        /** 1. 요청 제한 - DB를 조회하기 전에 확인해, 거절할 요청이 커넥션을 기다리지 않게 한다. PIN을 틀린 요청도 한도를 쓴다. */
+        paymentRateLimiter.checkExecutionRateLimit(partyId, transactionUuid);
+        paymentRateLimiter.checkBankOutboundRateLimit();
+
+        /** 2. 거래 조회/검증, PROCESSING 저장 */
         PaymentExecutionPreparationResult result =
                 paymentExecutionStateWriter.prepareExecution(
                         userId, partyId, transactionUuid, request.paymentPin());
@@ -140,14 +144,14 @@ public class TransactionCommandService {
 
         PaymentExecutionPrepared prepared = result.prepared();
 
-        /** 2. Bank 외부 호출 */
+        /** 3. Bank 외부 호출 */
         BankOutcome<PaymentResponse> outcome =
                 callBankWithRetry(
                         () -> bankClient.payment(prepared.toBankPaymentRequest()),
                         BANK_FAIL_CODE_MAP,
                         TransactionErrorCode.PAYMENT_FAILED);
 
-        /** 3. 결과 분류 및 상태 반영 */
+        /** 4. 결과 분류 및 상태 반영 */
         PaymentExecutionResponse response =
                 switch (outcome.type()) {
                     case SUCCESS ->
@@ -161,7 +165,7 @@ public class TransactionCommandService {
                     }
                 };
 
-        /** 4. Redis용 idempotency snapshot 저장 */
+        /** 5. Redis용 idempotency snapshot 저장 */
         paymentIdempotencyStore.completeExecution(transactionUuid, response);
 
         return response;

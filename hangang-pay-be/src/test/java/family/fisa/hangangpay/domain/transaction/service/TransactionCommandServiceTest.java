@@ -7,11 +7,13 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import family.fisa.hangangpay.client.bank.BankClient;
 import family.fisa.hangangpay.client.bank.dto.BankTransactionStatusResponse;
@@ -141,6 +143,32 @@ class TransactionCommandServiceTest {
                 transactionCommandService.createPaymentIntent(USER_PARTY_ID, INTENT_REQUEST);
 
         assertThat(response).isSameAs(stored);
+    }
+
+    @Test
+    @DisplayName("요청 제한에 걸린 결제 실행은 DB를 조회하지 않고 거절한다")
+    void executePayment_rateLimited_doesNotTouchDatabase() {
+        given(paymentLockManager.withTransactionLock(eq(TRANSACTION_UUID), any()))
+                .willAnswer(invocation -> invocation.<Supplier<?>>getArgument(1).get());
+        willThrow(new BusinessException(TransactionErrorCode.PAYMENT_RATE_LIMIT_EXCEEDED))
+                .given(paymentRateLimiter)
+                .checkBankOutboundRateLimit();
+
+        assertExecutionRefused(TransactionErrorCode.PAYMENT_RATE_LIMIT_EXCEEDED);
+
+        verify(paymentRateLimiter).checkExecutionRateLimit(USER_PARTY_ID, TRANSACTION_UUID);
+        verifyNoInteractions(paymentExecutionStateWriter, transactionRepository, bankClient);
+    }
+
+    @Test
+    @DisplayName("같은 결제를 이미 실행하고 있어 잠금에서 거절된 요청은 한도를 쓰지 않는다")
+    void executePayment_refusedByLock_doesNotUseRateLimit() {
+        given(paymentLockManager.withTransactionLock(eq(TRANSACTION_UUID), any()))
+                .willThrow(new BusinessException(TransactionErrorCode.PAYMENT_ALREADY_PROCESSING));
+
+        assertExecutionRefused(TransactionErrorCode.PAYMENT_ALREADY_PROCESSING);
+
+        verifyNoInteractions(paymentRateLimiter);
     }
 
     @Test
@@ -564,6 +592,18 @@ class TransactionCommandServiceTest {
         verify(paymentExecutionStateWriter).incrementRecoveryAttempt(TRANSACTION_UUID);
         verify(paymentIdempotencyStore, never()).completeExecution(anyString(), any());
         verify(paymentIdempotencyStore, never()).failExecution(anyString());
+    }
+
+    private void assertExecutionRefused(TransactionErrorCode code) {
+        assertThatThrownBy(
+                        () ->
+                                transactionCommandService.executePayment(
+                                        USER_ID,
+                                        USER_PARTY_ID,
+                                        TRANSACTION_UUID,
+                                        new PaymentExecuteRequest("123456")))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("code", code);
     }
 
     private void givenPaymentRecoveryBase(
