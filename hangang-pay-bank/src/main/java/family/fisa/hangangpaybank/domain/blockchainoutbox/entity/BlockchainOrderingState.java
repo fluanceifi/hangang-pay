@@ -38,15 +38,6 @@ public class BlockchainOrderingState extends BaseEntity {
     @Column(name = "last_completed_seq_no", nullable = false)
     private Long lastCompletedSeqNo;
 
-    /** 새 ordering_key에 대한 state를 생성한다. seq_no는 1부터 시작한다. */
-    public static BlockchainOrderingState start(String orderingKey) {
-        return BlockchainOrderingState.builder()
-                .orderingKey(orderingKey)
-                .nextSeqNo(1L)
-                .lastCompletedSeqNo(0L)
-                .build();
-    }
-
     /** 현재 nextSeqNo를 발급하고 1 증가시킨다. 반드시 비관적 락 컨텍스트 안에서 호출해야 한다. */
     public Long issueNextSeqNo() {
         Long issued = nextSeqNo;

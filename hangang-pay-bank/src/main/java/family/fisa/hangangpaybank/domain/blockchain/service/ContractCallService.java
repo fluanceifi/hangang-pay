@@ -8,10 +8,12 @@ import family.fisa.hangangpaybank.domain.institution.entity.Institution;
 import family.fisa.hangangpaybank.domain.institution.repository.ContractRepository;
 import family.fisa.hangangpaybank.domain.institution.service.WalletKeyCipher;
 import family.fisa.hangangpaybank.global.exception.BusinessException;
+import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.math.BigInteger;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -116,6 +118,19 @@ public class ContractCallService {
     private final WalletKeyCipher walletKeyCipher;
     private final BlockchainTransactionKeyConverter keyConverter;
 
+    private final Map<String, Web3j> clients = new ConcurrentHashMap<>();
+
+    /** RPC 주소마다 Web3j 하나를 함께 쓴다. 호출할 때마다 만들면 연결도 매번 새로 맺고, 다 쓴 연결이 5분 동안 남는다. */
+    private Web3j clientOf(Institution institution) {
+        return clients.computeIfAbsent(
+                institution.getRpcEndpoint(), endpoint -> Web3j.build(new HttpService(endpoint)));
+    }
+
+    @PreDestroy
+    void shutdownClients() {
+        clients.values().forEach(Web3j::shutdown);
+    }
+
     public TransactionReceipt charge(Long institutionId, String userAddress, BigInteger amount) {
         Function function =
                 new Function(
@@ -167,7 +182,7 @@ public class ContractCallService {
                                         new BusinessException(
                                                 BlockchainErrorCode.BLOCKCHAIN_CONTRACT_NOT_FOUND));
         Institution owner = contract.getInstitution();
-        Web3j web3j = Web3j.build(new HttpService(owner.getRpcEndpoint()));
+        Web3j web3j = clientOf(owner);
 
         try {
             log.info(
@@ -205,8 +220,6 @@ public class ContractCallService {
                     e.getCode().getMessage(),
                     e);
             throw e;
-        } finally {
-            web3j.shutdown();
         }
     }
 
@@ -258,14 +271,12 @@ public class ContractCallService {
                                         new BusinessException(
                                                 BlockchainErrorCode.BLOCKCHAIN_CONTRACT_NOT_FOUND));
         Institution owner = contract.getInstitution();
-        Web3j web3j = Web3j.build(new HttpService(owner.getRpcEndpoint()));
+        Web3j web3j = clientOf(owner);
         try {
             return readMerchant(
                     web3j, owner.getWalletAddress(), contract.getAddress(), walletAddress);
         } catch (IOException e) {
             throw new BusinessException(BlockchainErrorCode.BLOCKCHAIN_RPC_FAILED);
-        } finally {
-            web3j.shutdown();
         }
     }
 
@@ -319,7 +330,7 @@ public class ContractCallService {
         Institution owner = contract.getInstitution();
         Credentials credentials =
                 walletKeyCipher.decryptCredentials(owner.getEncryptedPrivateKey());
-        Web3j web3j = Web3j.build(new HttpService(owner.getRpcEndpoint()));
+        Web3j web3j = clientOf(owner);
         try {
             log.info(
                     "[blockchain] contract tx start. functionName={}, contractType={}, contractAddress={}, institutionCode={}, signerAddress={}, rpcEndpoint={}, chainId={}, gasLimit={}",
@@ -367,8 +378,6 @@ public class ContractCallService {
                     e.getCode().getMessage(),
                     e);
             throw e;
-        } finally {
-            web3j.shutdown();
         }
     }
 
@@ -492,12 +501,7 @@ public class ContractCallService {
                                 () ->
                                         new BusinessException(
                                                 BlockchainErrorCode.BLOCKCHAIN_CONTRACT_NOT_FOUND));
-        Web3j web3j = Web3j.build(new HttpService(contract.getInstitution().getRpcEndpoint()));
-        try {
-            return waitForReceipt(web3j, txHash);
-        } finally {
-            web3j.shutdown();
-        }
+        return waitForReceipt(clientOf(contract.getInstitution()), txHash);
     }
 
     /** submit* : 블록체인에 요청 제출 후 txHash 반환, receipt를 기다리지 않음. */
@@ -554,8 +558,8 @@ public class ContractCallService {
         Credentials credentials =
                 walletKeyCipher.decryptCredentials(owner.getEncryptedPrivateKey());
 
-        // 4. 가관 RPC 엔드포인트로 Web3j 클라이언트 생성
-        Web3j web3j = Web3j.build(new HttpService(owner.getRpcEndpoint()));
+        // 4. 기관 RPC 엔드포인트의 Web3j 클라이언트
+        Web3j web3j = clientOf(owner);
 
         try {
             // 컨트랙트 함수 호출 및 txHash 반환
@@ -564,9 +568,6 @@ public class ContractCallService {
         } catch (IOException e) {
             // RPC 통신 예외 반환
             throw new BusinessException(BlockchainErrorCode.BLOCKCHAIN_RPC_FAILED);
-        } finally {
-            // Web3j 리소스 정리
-            web3j.shutdown();
         }
     }
 

@@ -10,7 +10,12 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 @Entity
-@Table(name = "bank_wallet")
+@Table(
+        name = "bank_wallet",
+        uniqueConstraints =
+                @UniqueConstraint(
+                        name = "uk_bank_wallet_wallet_address",
+                        columnNames = "wallet_address"))
 @Getter
 @Builder
 @AllArgsConstructor

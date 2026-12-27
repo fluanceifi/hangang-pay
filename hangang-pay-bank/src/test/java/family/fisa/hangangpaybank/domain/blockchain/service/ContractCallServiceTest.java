@@ -9,6 +9,7 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
+import com.sun.net.httpserver.HttpServer;
 import family.fisa.hangangpaybank.domain.blockchain.code.error.BlockchainErrorCode;
 import family.fisa.hangangpaybank.domain.blockchain.dto.SubmittedBlockchainTx;
 import family.fisa.hangangpaybank.domain.institution.entity.Contract;
@@ -18,8 +19,11 @@ import family.fisa.hangangpaybank.domain.institution.repository.ContractReposito
 import family.fisa.hangangpaybank.domain.institution.service.WalletKeyCipher;
 import family.fisa.hangangpaybank.global.exception.BusinessException;
 import java.math.BigInteger;
+import java.net.InetSocketAddress;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -415,6 +419,50 @@ class ContractCallServiceTest {
                         any(),
                         any(),
                         any(Function.class));
+    }
+
+    @Test
+    @DisplayName("isMerchant - 여러 번 불러도 블록체인 노드와의 연결 하나를 다시 쓴다")
+    void isMerchantReusesConnection() throws Exception {
+        Set<Integer> clientPorts = ConcurrentHashMap.newKeySet();
+        HttpServer node = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        node.createContext(
+                "/",
+                exchange -> {
+                    clientPorts.add(exchange.getRemoteAddress().getPort());
+                    exchange.getRequestBody().readAllBytes();
+                    byte[] body =
+                            "{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":\"0x%064x\"}"
+                                    .formatted(1)
+                                    .getBytes();
+                    exchange.sendResponseHeaders(200, body.length);
+                    exchange.getResponseBody().write(body);
+                    exchange.close();
+                });
+        node.start();
+        try {
+            String endpoint = "http://127.0.0.1:" + node.getAddress().getPort();
+            given(contractRepository.findFirstByNameOrderByIdAsc(ContractType.LOCAL_CURRENCY))
+                    .willReturn(
+                            Optional.of(
+                                    Contract.builder()
+                                            .name(ContractType.LOCAL_CURRENCY)
+                                            .address(LOCAL_CURRENCY_ADDRESS)
+                                            .institution(
+                                                    Institution.builder()
+                                                            .walletAddress(WALLET_ADDRESS)
+                                                            .rpcEndpoint(endpoint)
+                                                            .build())
+                                            .build()));
+
+            for (int i = 0; i < 20; i++) {
+                assertThat(contractCallService.isMerchant(USER_ADDRESS)).isTrue();
+            }
+
+            assertThat(clientPorts).hasSize(1);
+        } finally {
+            node.stop(0);
+        }
     }
 
     @Test

@@ -2,8 +2,8 @@ package family.fisa.hangangpaybank.domain.blockchainoutbox.service;
 
 import family.fisa.hangangpaybank.domain.blockchainoutbox.entity.BlockchainOrderingState;
 import family.fisa.hangangpaybank.domain.blockchainoutbox.repository.jpa.BlockchainOrderingStateJpaRepository;
+import java.time.LocalDateTime;
 import lombok.RequiredArgsConstructor;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 
 /**
@@ -21,31 +21,13 @@ public class BlockchainOrderingSequenceAllocator {
     /**
      * 주어진 ordering_key에 대한 다음 seq_no를 발급한다.
      *
-     * <p>state row가 없으면 새로 생성(seq=1부터 시작)하고, 이미 있으면 비관적 락으로 조회한 뒤 nextSeqNo를 반환하고 1 증가시킨다.
+     * <p>state row가 없으면 먼저 만들고(seq=1부터 시작), 비관적 락으로 조회한 뒤 nextSeqNo를 반환하고 1 증가시킨다.
      */
     public Long allocate(String orderingKey) {
+        repository.createIfAbsent(orderingKey, LocalDateTime.now());
         return repository
                 .findByOrderingKeyWithLock(orderingKey)
                 .map(BlockchainOrderingState::issueNextSeqNo)
-                .orElseGet(() -> createAndIssue(orderingKey));
-    }
-
-    /**
-     * state row가 없을 때 신규 생성 후 seq=1을 발급한다.
-     *
-     * <p>동시 삽입 경합으로 unique 제약 위반이 발생하면 이미 삽입된 row를 락으로 재조회해 발급한다.
-     */
-    private Long createAndIssue(String orderingKey) {
-        try {
-            BlockchainOrderingState state = BlockchainOrderingState.start(orderingKey);
-            Long seqNo = state.issueNextSeqNo();
-            repository.saveAndFlush(state);
-            return seqNo;
-        } catch (DataIntegrityViolationException e) {
-            return repository
-                    .findByOrderingKeyWithLock(orderingKey)
-                    .orElseThrow(() -> e)
-                    .issueNextSeqNo();
-        }
+                .orElseThrow();
     }
 }
