@@ -8,10 +8,4 @@ public record BankTransactionStatusResponse(
         Long bankTransactionId,
         TransactionStatus status,
         String txHash, // exchange 상태 조회 시 존재. payment/cancel 상태 조회 시 null (blockchain async)
-        LocalDateTime confirmedAt) {
-
-    public static BankTransactionStatusResponse failed(String recoveryUuid) {
-        return new BankTransactionStatusResponse(
-                recoveryUuid, null, TransactionStatus.FAILED, null, null);
-    }
-}
+        LocalDateTime confirmedAt) {}

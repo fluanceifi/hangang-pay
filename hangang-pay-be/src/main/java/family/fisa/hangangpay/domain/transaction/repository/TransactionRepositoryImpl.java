@@ -204,19 +204,15 @@ public class TransactionRepositoryImpl implements TransactionRepository {
 
     @Override
     public List<Transaction> findStaleProcessingByType(
-            TransactionType type, LocalDateTime threshold, int maxAttempts) {
+            TransactionType type, LocalDateTime threshold) {
         // status는 PROCESSING으로 고정해 넘긴다.
-        return jpaRepository
-                .findByStatusAndTransactionTypeAndUpdatedAtBeforeAndReconcileAttemptCountLessThan(
-                        TransactionStatus.PROCESSING, type, threshold, maxAttempts);
+        return jpaRepository.findByStatusAndTransactionTypeAndUpdatedAtBefore(
+                TransactionStatus.PROCESSING, type, threshold);
     }
 
     @Override
-    public List<Transaction> findAbandonedProcessingByType(
-            TransactionType type, LocalDateTime threshold, int maxAttempts) {
-        return jpaRepository
-                .findByStatusAndTransactionTypeAndUpdatedAtBeforeAndReconcileAttemptCount(
-                        TransactionStatus.PROCESSING, type, threshold, maxAttempts);
+    public void incrementReconcileAttempt(String transactionUuid) {
+        jpaRepository.incrementReconcileAttempt(transactionUuid);
     }
 
     @Override

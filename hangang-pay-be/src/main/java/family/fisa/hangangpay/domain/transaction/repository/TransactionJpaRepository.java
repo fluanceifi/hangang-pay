@@ -198,22 +198,18 @@ public interface TransactionJpaRepository extends JpaRepository<Transaction, Lon
             @Param("startInclusive") LocalDateTime startInclusive,
             @Param("endExclusive") LocalDateTime endExclusive);
 
-    /** 복구 대상 - 특정 상태 + 타입 + updatedAt 이전 + 시도 한도 미만 */
+    /** 복구 대상 - 특정 상태 + 타입 + updatedAt 이전 */
     @EntityGraph(attributePaths = {"fromParty"})
-    List<Transaction>
-            findByStatusAndTransactionTypeAndUpdatedAtBeforeAndReconcileAttemptCountLessThan(
-                    TransactionStatus status,
-                    TransactionType type,
-                    LocalDateTime threshold,
-                    int maxAttempts);
+    List<Transaction> findByStatusAndTransactionTypeAndUpdatedAtBefore(
+            TransactionStatus status, TransactionType type, LocalDateTime threshold);
 
-    /** 포기(alert) 대상 - updatedAt 이전 + 시도 횟수 정확히 일치(원샷 알림용) */
-    @EntityGraph(attributePaths = {"fromParty"})
-    List<Transaction> findByStatusAndTransactionTypeAndUpdatedAtBeforeAndReconcileAttemptCount(
-            TransactionStatus status,
-            TransactionType type,
-            LocalDateTime threshold,
-            int attemptCount);
+    /** 복구 조회 횟수 1 증가. updated_at은 은행의 답을 얼마나 기다렸는지 세는 기준이라 바꾸지 않는다. */
+    @Modifying(clearAutomatically = true)
+    @Query(
+            "UPDATE Transaction t "
+                    + "SET t.reconcileAttemptCount = t.reconcileAttemptCount + 1 "
+                    + "WHERE t.transactionUuid = :uuid")
+    void incrementReconcileAttempt(@Param("uuid") String uuid);
 
     @Query(
             "SELECT t FROM Transaction t "

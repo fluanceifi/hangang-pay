@@ -1,6 +1,7 @@
 package family.fisa.hangangpaybank.domain.transaction.service;
 
 import family.fisa.hangangpaybank.domain.blockchain.entity.BlockchainLedger;
+import family.fisa.hangangpaybank.domain.transaction.code.error.TransactionErrorCode;
 import family.fisa.hangangpaybank.domain.transaction.dto.request.CancelRequest;
 import family.fisa.hangangpaybank.domain.transaction.dto.request.ChargeRequest;
 import family.fisa.hangangpaybank.domain.transaction.dto.request.PaymentRequest;
@@ -80,11 +81,13 @@ public class TransactionCommandService {
                     "[bank] payment 비즈니스 실패. transactionUuid={}, message={}",
                     request.transactionUuid(),
                     e.getMessage());
-            paymentStateWriter.saveFailedWalletLedgersByAddress(
-                    request.fromWalletAddress(),
-                    request.toWalletAddress(),
-                    request.transactionUuid(),
-                    request.amount());
+            if (!alreadyHasLedger(e)) {
+                paymentStateWriter.saveFailedWalletLedgersByAddress(
+                        request.fromWalletAddress(),
+                        request.toWalletAddress(),
+                        request.transactionUuid(),
+                        request.amount());
+            }
             throw e;
         }
     }
@@ -98,12 +101,20 @@ public class TransactionCommandService {
                     request.transactionUuid(),
                     request.originalTransactionUuid(),
                     e.getMessage());
-            paymentStateWriter.saveFailedWalletLedgersByAddress(
-                    request.fromWalletAddress(),
-                    request.toWalletAddress(),
-                    request.transactionUuid(),
-                    request.amount());
+            if (!alreadyHasLedger(e)) {
+                paymentStateWriter.saveFailedWalletLedgersByAddress(
+                        request.fromWalletAddress(),
+                        request.toWalletAddress(),
+                        request.transactionUuid(),
+                        request.amount());
+            }
             throw e;
         }
+    }
+
+    /** 이미 원장이 있어서 거절한 요청이다. 실패 원장을 또 저장하면 유일 키에 걸려, 원래 응답 대신 500이 나간다. */
+    private static boolean alreadyHasLedger(BusinessException e) {
+        return e.getCode() == TransactionErrorCode.TRANSACTION_ALREADY_FAILED
+                || e.getCode() == TransactionErrorCode.TRANSACTION_DUPLICATE_PROCESSING;
     }
 }
