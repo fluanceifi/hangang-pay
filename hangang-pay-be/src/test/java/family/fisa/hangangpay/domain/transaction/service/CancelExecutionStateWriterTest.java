@@ -182,7 +182,8 @@ class CancelExecutionStateWriterTest {
         assertThat(cancelTx.getTxHash()).isEqualTo("0x-cancel-tx");
         assertThat(cancelTx.getBankTransactionId()).isEqualTo("888");
         // 4. 승인번호 형식 검증 (APV-YYYY-NNNNNNNN)
-        assertThat(cancelTx.getApprovalNumber()).startsWith("APV-2026-");
+        assertThat(cancelTx.getApprovalNumber())
+                .startsWith("APV-" + LocalDateTime.now().getYear() + "-");
         assertThat(cancelTx.getApprovalNumber()).hasSize("APV-2026-00000200".length());
 
         // 5. 응답 필드 검증
