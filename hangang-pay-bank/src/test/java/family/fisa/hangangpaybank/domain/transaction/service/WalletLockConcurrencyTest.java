@@ -6,9 +6,13 @@ import static org.mockito.BDDMockito.given;
 
 import family.fisa.hangangpaybank.domain.blockchain.service.ContractCallService;
 import family.fisa.hangangpaybank.domain.blockchainoutbox.port.BlockchainSyncMessagePublisher;
+import family.fisa.hangangpaybank.domain.institution.entity.BankAccount;
+import family.fisa.hangangpaybank.domain.institution.repository.BankAccountRepository;
 import family.fisa.hangangpaybank.domain.institution.repository.BankWalletRepository;
 import family.fisa.hangangpaybank.domain.transaction.BankFixture;
 import family.fisa.hangangpaybank.domain.transaction.dto.request.CancelRequest;
+import family.fisa.hangangpaybank.domain.transaction.dto.request.ChargeRequest;
+import family.fisa.hangangpaybank.domain.transaction.dto.request.ExchangeRequest;
 import family.fisa.hangangpaybank.domain.transaction.dto.request.PaymentRequest;
 import family.fisa.hangangpaybank.global.exception.BusinessException;
 import java.math.BigDecimal;
@@ -34,8 +38,9 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.web3j.protocol.core.methods.response.TransactionReceipt;
 
-/** 결제가 잠그는 범위를 실제 MySQL에서 확인한다. H2는 잠그는 방식이 달라 같은 문제가 나타나지 않는다. */
+/** 결제와 충전이 잠그는 범위를 실제 MySQL에서 확인한다. H2는 잠그는 방식이 달라 같은 문제가 나타나지 않는다. */
 @Slf4j
 @SpringBootTest
 @ActiveProfiles({"test", "mysql-test"})
@@ -46,6 +51,9 @@ class WalletLockConcurrencyTest {
     private static final int REQUESTS = 10;
 
     @Autowired private PaymentExecutionService paymentExecutionService;
+    @Autowired private TransactionCommandService transactionCommandService;
+    @Autowired private ExchangeOrchestrator exchangeOrchestrator;
+    @Autowired private BankAccountRepository bankAccountRepository;
     @Autowired private BankWalletRepository bankWalletRepository;
     @Autowired private TransactionTemplate transactionTemplate;
     @Autowired private BankFixture fixture;
@@ -58,6 +66,9 @@ class WalletLockConcurrencyTest {
     @BeforeEach
     void setUp() {
         given(contractCallService.isMerchant(any())).willReturn(true);
+        TransactionReceipt receipt = new TransactionReceipt();
+        receipt.setBlockNumber("0x1");
+        given(contractCallService.charge(any(), any(), any())).willReturn(receipt);
         pool = Executors.newFixedThreadPool(REQUESTS);
     }
 
@@ -72,24 +83,45 @@ class WalletLockConcurrencyTest {
     void payment_doesNotWaitForOtherWallets() throws Exception {
         String busyWallet = fixture.saveWallet(10_000);
         PaymentRequest request = payment(fixture.saveWallet(10_000), fixture.saveWallet(0), 1_000);
-        CountDownLatch locked = new CountDownLatch(1);
-        CountDownLatch done = new CountDownLatch(1);
-        pool.submit(
-                () ->
-                        transactionTemplate.executeWithoutResult(
-                                status -> {
-                                    bankWalletRepository.findByWalletAddressWithLock(busyWallet);
-                                    locked.countDown();
-                                    await(done);
-                                }));
-        locked.await();
 
-        try {
-            assertThat(pool.submit(() -> paymentExecutionService.payment(request)))
-                    .succeedsWithin(Duration.ofSeconds(3));
-        } finally {
-            done.countDown();
+        assertSucceedsWhile(
+                () -> bankWalletRepository.findByWalletAddressWithLock(busyWallet),
+                () -> paymentExecutionService.payment(request));
+    }
+
+    @Test
+    @DisplayName("한 계좌가 처리 중이어도 다른 계좌의 충전은 기다리지 않는다")
+    void charge_doesNotWaitForOtherAccounts() throws Exception {
+        BankAccount busyAccount = fixture.saveAccount(10_000);
+        ChargeRequest request = charge(fixture.saveAccount(10_000), fixture.saveWallet(0), 1_000);
+
+        assertSucceedsWhile(
+                () ->
+                        bankAccountRepository.findByInstitution_IdAndAccountNumberWithLock(
+                                busyAccount.getInstitution().getId(),
+                                busyAccount.getAccountNumber()),
+                () -> transactionCommandService.charge(request));
+    }
+
+    @Test
+    @DisplayName("같은 사람의 충전과 환전이 겹쳐도 교착 없이 금액이 맞는다")
+    void chargesAndExchanges_ofSameUser_doNotDeadlock() throws Exception {
+        BankAccount account = fixture.saveAccount(100_000);
+        String wallet = fixture.saveWallet(100_000);
+
+        for (int round = 0; round < 10; round++) {
+            List<Runnable> work = new ArrayList<>();
+            for (int i = 0; i < REQUESTS / 2; i++) {
+                ChargeRequest charge = charge(account, wallet, 1_000);
+                ExchangeRequest exchange = exchange(wallet, account, 1_000);
+                work.add(() -> transactionCommandService.charge(charge));
+                work.add(() -> exchangeOrchestrator.exchange(exchange));
+            }
+            assertThat(simultaneously(work)).isEmpty();
         }
+
+        assertThat(fixture.balance(account)).isEqualTo(100_000);
+        assertThat(fixture.balance(wallet)).isEqualTo(100_000);
     }
 
     @Test
@@ -160,6 +192,46 @@ class WalletLockConcurrencyTest {
 
         assertThat(fixture.balance(user)).isEqualTo(10_000);
         assertThat(fixture.balance(merchant)).isEqualTo(10_000);
+    }
+
+    /** 다른 트랜잭션이 행을 잠그고 있는 동안에도 요청이 끝나는지 확인한다. */
+    private void assertSucceedsWhile(Runnable lock, Runnable request) throws Exception {
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch done = new CountDownLatch(1);
+        pool.submit(
+                () ->
+                        transactionTemplate.executeWithoutResult(
+                                status -> {
+                                    lock.run();
+                                    locked.countDown();
+                                    await(done);
+                                }));
+        locked.await();
+
+        try {
+            assertThat(pool.submit(request)).succeedsWithin(Duration.ofSeconds(3));
+        } finally {
+            done.countDown();
+        }
+    }
+
+    private static ChargeRequest charge(BankAccount from, String to, long amount) {
+        return new ChargeRequest(
+                UUID.randomUUID().toString(),
+                from.getInstitution().getId(),
+                from.getAccountNumber(),
+                to,
+                BigDecimal.valueOf(amount),
+                BigDecimal.valueOf(amount));
+    }
+
+    private static ExchangeRequest exchange(String from, BankAccount to, long amount) {
+        return new ExchangeRequest(
+                UUID.randomUUID().toString(),
+                to.getInstitution().getId(),
+                from,
+                to.getAccountNumber(),
+                BigDecimal.valueOf(amount));
     }
 
     private static PaymentRequest payment(String from, String to, long amount) {

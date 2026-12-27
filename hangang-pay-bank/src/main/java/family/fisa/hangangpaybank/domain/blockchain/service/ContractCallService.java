@@ -402,6 +402,36 @@ public class ContractCallService {
                 contractAddress,
                 credentials.getAddress());
 
+        String txHash = signAndSend(web3j, credentials, contractAddress, gasLimit, function);
+        TransactionReceipt receipt = waitForReceipt(web3j, txHash);
+        if (!receipt.isStatusOK()) {
+            log.warn(
+                    "[blockchain] transaction receipt failed. functionName={}, contractAddress={}, txHash={}, status={}, blockNumber={}",
+                    function.getName(),
+                    contractAddress,
+                    safeReceiptTxHash(receipt),
+                    safeReceiptStatus(receipt),
+                    safeReceiptBlockNumber(receipt));
+            throw new BusinessException(BlockchainErrorCode.BLOCKCHAIN_TRANSACTION_REVERTED);
+        }
+        return receipt;
+    }
+
+    /**
+     * nonce를 조회하고 서명해 전송하기까지를 한 번에 한 건씩 처리한다.
+     *
+     * <p>서명 계정이 하나라, 둘이 동시에 nonce를 조회하면 같은 번호를 받고 늦게 보낸 쪽이 거절된다. 결제, 취소, 환전은 큐의 소비자가 하나라 겹치지 않지만
+     * 충전과 가맹점 등록은 요청 스레드에서 바로 서명한다. 확정을 기다리는 시간은 여기에 넣지 않는다.
+     *
+     * <p>은행 서버가 한 대일 때만 유효하다. 서버를 늘리려면 서명 계정을 나누거나 nonce를 DB에서 발급해야 한다.
+     */
+    private synchronized String signAndSend(
+            Web3j web3j,
+            Credentials credentials,
+            String contractAddress,
+            BigInteger gasLimit,
+            Function function)
+            throws IOException {
         RawTransactionManager mgr =
                 new RawTransactionManager(web3j, credentials, privateNetworkChainId);
         EthGetTransactionCount nonceResponse =
@@ -455,18 +485,7 @@ public class ContractCallService {
                 credentials.getAddress(),
                 contractAddress,
                 sendResponse.getTransactionHash());
-        TransactionReceipt receipt = waitForReceipt(web3j, sendResponse.getTransactionHash());
-        if (!receipt.isStatusOK()) {
-            log.warn(
-                    "[blockchain] transaction receipt failed. functionName={}, contractAddress={}, txHash={}, status={}, blockNumber={}",
-                    function.getName(),
-                    contractAddress,
-                    safeReceiptTxHash(receipt),
-                    safeReceiptStatus(receipt),
-                    safeReceiptBlockNumber(receipt));
-            throw new BusinessException(BlockchainErrorCode.BLOCKCHAIN_TRANSACTION_REVERTED);
-        }
-        return receipt;
+        return sendResponse.getTransactionHash();
     }
 
     public TransactionReceipt waitForReceipt(Web3j web3j, String txHash) {
@@ -582,42 +601,9 @@ public class ContractCallService {
         // 1. 실제 트랜잭션 전송 전에 컨트랙트 함수를 시뮬레이션 실행
         simulateOrThrow(web3j, credentials.getAddress(), contractAddress, gasLimit, function);
 
-        // 2. 트랜잭션 서명 및 전송을 위한 RawTransactionManager 생성
-        RawTransactionManager mgr =
-                new RawTransactionManager(web3j, credentials, privateNetworkChainId);
-
-        // 3. Pending 상태를 기준으로 현재 계정의 nonce 조회
-        EthGetTransactionCount nonceResponse =
-                web3j.ethGetTransactionCount(
-                                credentials.getAddress(), DefaultBlockParameterName.PENDING)
-                        .send();
-
-        // 4. nonce 조회 실패 시 RPC 예외 처리
-        if (nonceResponse.hasError()) {
-            throw new BusinessException(BlockchainErrorCode.BLOCKCHAIN_RPC_FAILED);
-        }
-
-        // 5. 컨트랙트 함수 호출용 RawTransaction 생성
-        RawTransaction tx =
-                RawTransaction.createTransaction(
-                        nonceResponse.getTransactionCount(),
-                        PRIVATE_NETWORK_GAS_PRICE,
-                        gasLimit,
-                        contractAddress,
-                        BigInteger.ZERO,
-                        FunctionEncoder.encode(function));
-
-        // 6. 트랜잭션 서명 후 네트워크에 전송
-        EthSendTransaction sendResponse = mgr.signAndSend(tx);
-
-        // 7. 전송 실패 시 custom error 매핑 후 예외 처리
-        if (sendResponse.hasError()) {
-            throwCustomErrorIfMatched(sendResponse.getError().getData());
-            throw new BusinessException(BlockchainErrorCode.BLOCKCHAIN_RPC_FAILED);
-        }
-
-        // 8. 트랜잭션 해시 반환
-        return new SubmittedBlockchainTx(sendResponse.getTransactionHash());
+        // 2. 서명 후 전송하고 트랜잭션 해시 반환
+        return new SubmittedBlockchainTx(
+                signAndSend(web3j, credentials, contractAddress, gasLimit, function));
     }
 
     /**

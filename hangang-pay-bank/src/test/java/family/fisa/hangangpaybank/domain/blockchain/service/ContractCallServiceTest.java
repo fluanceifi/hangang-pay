@@ -9,7 +9,7 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
-import com.sun.net.httpserver.HttpServer;
+import family.fisa.hangangpaybank.domain.blockchain.FakeBlockchainNode;
 import family.fisa.hangangpaybank.domain.blockchain.code.error.BlockchainErrorCode;
 import family.fisa.hangangpaybank.domain.blockchain.dto.SubmittedBlockchainTx;
 import family.fisa.hangangpaybank.domain.institution.entity.Contract;
@@ -19,11 +19,13 @@ import family.fisa.hangangpaybank.domain.institution.repository.ContractReposito
 import family.fisa.hangangpaybank.domain.institution.service.WalletKeyCipher;
 import family.fisa.hangangpaybank.global.exception.BusinessException;
 import java.math.BigInteger;
-import java.net.InetSocketAddress;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -424,44 +426,47 @@ class ContractCallServiceTest {
     @Test
     @DisplayName("isMerchant - 여러 번 불러도 블록체인 노드와의 연결 하나를 다시 쓴다")
     void isMerchantReusesConnection() throws Exception {
-        Set<Integer> clientPorts = ConcurrentHashMap.newKeySet();
-        HttpServer node = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        node.createContext(
-                "/",
-                exchange -> {
-                    clientPorts.add(exchange.getRemoteAddress().getPort());
-                    exchange.getRequestBody().readAllBytes();
-                    byte[] body =
-                            "{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":\"0x%064x\"}"
-                                    .formatted(1)
-                                    .getBytes();
-                    exchange.sendResponseHeaders(200, body.length);
-                    exchange.getResponseBody().write(body);
-                    exchange.close();
-                });
-        node.start();
-        try {
-            String endpoint = "http://127.0.0.1:" + node.getAddress().getPort();
+        try (FakeBlockchainNode node = new FakeBlockchainNode()) {
             given(contractRepository.findFirstByNameOrderByIdAsc(ContractType.LOCAL_CURRENCY))
-                    .willReturn(
-                            Optional.of(
-                                    Contract.builder()
-                                            .name(ContractType.LOCAL_CURRENCY)
-                                            .address(LOCAL_CURRENCY_ADDRESS)
-                                            .institution(
-                                                    Institution.builder()
-                                                            .walletAddress(WALLET_ADDRESS)
-                                                            .rpcEndpoint(endpoint)
-                                                            .build())
-                                            .build()));
+                    .willReturn(Optional.of(localCurrencyOn(node)));
 
             for (int i = 0; i < 20; i++) {
                 assertThat(contractCallService.isMerchant(USER_ADDRESS)).isTrue();
             }
 
-            assertThat(clientPorts).hasSize(1);
-        } finally {
-            node.stop(0);
+            assertThat(node.connectionCount()).isEqualTo(1);
+        }
+    }
+
+    @Test
+    @DisplayName("충전, 가맹점 등록, 결제가 동시에 서명해도 nonce가 겹치지 않는다")
+    void simultaneousTransactionsUseDifferentNonces() throws Exception {
+        try (FakeBlockchainNode node = new FakeBlockchainNode()) {
+            given(contractRepository.findFirstByNameOrderByIdAsc(ContractType.LOCAL_CURRENCY))
+                    .willReturn(Optional.of(localCurrencyOn(node)));
+            given(walletKeyCipher.decryptCredentials(PRIVATE_KEY))
+                    .willReturn(Credentials.create(PRIVATE_KEY));
+            List<Callable<Object>> calls = new ArrayList<>();
+            for (int i = 0; i < 10; i++) {
+                calls.add(() -> contractCallService.charge(1L, USER_ADDRESS, BigInteger.TEN));
+                calls.add(() -> contractCallService.setMerchant(MERCHANT_ADDRESS));
+                calls.add(
+                        () ->
+                                contractCallService.submitPayment(
+                                        TRANSACTION_UUID,
+                                        USER_ADDRESS,
+                                        MERCHANT_ADDRESS,
+                                        BigInteger.TEN));
+            }
+
+            ExecutorService pool = Executors.newFixedThreadPool(calls.size());
+            try {
+                assertThat(pool.invokeAll(calls))
+                        .allSatisfy(call -> assertThat(call).succeedsWithin(Duration.ZERO));
+            } finally {
+                pool.shutdownNow();
+            }
+            assertThat(node.acceptedCount()).isEqualTo(calls.size());
         }
     }
 
@@ -602,6 +607,19 @@ class ContractCallServiceTest {
 
     private static Function emptyFunction() {
         return new Function("test", List.of(), List.of());
+    }
+
+    private static Contract localCurrencyOn(FakeBlockchainNode node) {
+        return Contract.builder()
+                .name(ContractType.LOCAL_CURRENCY)
+                .address(LOCAL_CURRENCY_ADDRESS)
+                .institution(
+                        Institution.builder()
+                                .walletAddress(WALLET_ADDRESS)
+                                .encryptedPrivateKey(PRIVATE_KEY)
+                                .rpcEndpoint(node.endpoint())
+                                .build())
+                .build();
     }
 
     private static Institution ownerInstitution() {
