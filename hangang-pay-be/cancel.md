@@ -21,7 +21,7 @@ Content-Type: application/json
 | `originalTransactionUuid` | String (UUID) | ✓ | 취소 대상인 원본 PAYMENT 거래의 UUID. |
 | `fromWalletAddress` | String | ✓ | 취소 송신자 지갑 주소 (가맹점 wallet). 원본 PAYMENT의 `toWalletAddress`와 동일하다. |
 | `toWalletAddress` | String | ✓ | 취소 수신자 지갑 주소 (소비자 wallet). 원본 PAYMENT의 `fromWalletAddress`와 동일하다. |
-| `amount` | BigDecimal | ✓ | 취소 금액. 원본 PAYMENT 금액과 동일하다. 부분 취소 없음. |
+| `amount` | BigDecimal | ✓ | 취소 금액. 원본 PAYMENT 금액의 일부일 수 있다. 한 PAYMENT의 취소 합계는 결제 금액을 넘지 않는다. |
 
 ```json
 {
@@ -41,6 +41,10 @@ Content-Type: application/json
 원본 PAYMENT:  소비자 wallet → 가맹점 wallet
 취소 CANCEL:   가맹점 wallet → 소비자 wallet
 ```
+
+### 나눠서 취소
+
+같은 `originalTransactionUuid`로 취소가 여러 번 올 수 있습니다. 취소마다 `transactionUuid`가 다릅니다. BE가 남은 금액을 확인하고 보내지만, 은행도 이미 성공한 취소와 합쳐 결제 금액을 넘으면 `400 CANCEL_AMOUNT_EXCEEDED`로 거절해 주시기 바랍니다. BE는 `409`를 "처리 중"으로 읽으므로 `409`로 답하면 안 됩니다.
 
 ---
 
@@ -139,7 +143,7 @@ BE 복구 로직 동작:
 
 ## 5. 멱등성 요구사항
 
-BE는 같은 `transactionUuid`에 대한 취소 요청이 중복 도달하지 않도록 Redis 분산 락 + 멱등성 스토어로 보호합니다.
+BE는 같은 `transactionUuid`에 대한 취소 요청이 중복 도달하지 않도록 Redis 분산 락과 DB에 저장한 취소 상태로 보호합니다.
 
 그러나 네트워크 재시도 등으로 **은행 서버에 동일 `transactionUuid`의 취소 요청이 두 번 도달할 수 있습니다.**
 

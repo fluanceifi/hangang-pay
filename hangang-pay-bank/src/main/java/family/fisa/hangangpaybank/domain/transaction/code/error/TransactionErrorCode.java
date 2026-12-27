@@ -11,6 +11,9 @@ public enum TransactionErrorCode implements BaseErrorCode {
     TRANSACTION_INSUFFICIENT_BALANCE(
             HttpStatus.BAD_REQUEST, "TRANSACTION_INSUFFICIENT_BALANCE", "잔액이 부족합니다."),
     TRANSACTION_NOT_FOUND(HttpStatus.NOT_FOUND, "TRANSACTION_NOT_FOUND", "해당 거래를 찾을 수 없습니다."),
+    ORIGINAL_PAYMENT_NOT_FOUND(
+            HttpStatus.NOT_FOUND, "ORIGINAL_PAYMENT_NOT_FOUND", "취소할 결제를 찾을 수 없습니다."),
+    CANCEL_AMOUNT_EXCEEDED(HttpStatus.BAD_REQUEST, "CANCEL_AMOUNT_EXCEEDED", "취소할 수 있는 금액을 넘었습니다."),
     EXCHANGE_CONTRACT_FAILED(
             HttpStatus.BAD_GATEWAY, "EXCHANGE_CONTRACT_FAILED", "환전 컨트렉트 호출에 실패했습니다."),
     BLOCKCHAIN_LEDGER_NOT_FOUND(

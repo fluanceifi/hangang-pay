@@ -37,6 +37,12 @@ public class TransactionRepositoryImpl implements TransactionRepository {
         return jpaRepository.findById(id);
     }
 
+    /** 결제 행을 잠그며 조회 */
+    @Override
+    public Optional<Transaction> findPaymentByIdForUpdate(Long id) {
+        return jpaRepository.findByIdAndTransactionTypeForUpdate(id, TransactionType.PAYMENT);
+    }
+
     /** 비즈니스 식별자(UUID)로 거래 단건 조회 */
     @Override
     public Optional<Transaction> findByTransactionUuid(String transactionUuid) {
@@ -160,12 +166,6 @@ public class TransactionRepositoryImpl implements TransactionRepository {
         return jpaRepository.sumSuccessByTypeSince(partyId, type, since);
     }
 
-    @Override
-    public boolean existsSuccessCancelByOriginalTransactionUuid(String originalTransactionUuid) {
-        return jpaRepository.existsByOriginalTransactionUuidAndTransactionTypeAndStatus(
-                originalTransactionUuid, TransactionType.CANCEL, TransactionStatus.SUCCESS);
-    }
-
     /** 전체 기간 거래 유형별 SUCCESS 누적 금액 조회 */
     @Override
     public BigDecimal sumAllSuccessByType(Long partyId, TransactionType type) {
@@ -173,19 +173,8 @@ public class TransactionRepositoryImpl implements TransactionRepository {
     }
 
     @Override
-    public boolean existsSuccessCancelFor(String originalTransactionUuid) {
-        return jpaRepository.existsByOriginalTransactionUuidAndTransactionTypeAndStatus(
-                originalTransactionUuid, TransactionType.CANCEL, TransactionStatus.SUCCESS);
-    }
-
-    @Override
-    public Optional<Transaction> findRecoverableCancelByOriginalTransactionUuid(
-            String originalTransactionUuid) {
-        // UNKNOWN + 오래된 PROCESSING(sweep 대상) 둘 다 복구 가능 CANCEL로 본다.
-        return jpaRepository.findByOriginalTransactionUuidAndTransactionTypeAndStatusIn(
-                originalTransactionUuid,
-                TransactionType.CANCEL,
-                List.of(TransactionStatus.UNKNOWN, TransactionStatus.PROCESSING));
+    public List<Transaction> findCancels(String originalTransactionUuid) {
+        return jpaRepository.findByOriginalTransactionUuidOrderById(originalTransactionUuid);
     }
 
     @Override

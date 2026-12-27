@@ -3,9 +3,9 @@ package family.fisa.hangangpay.domain.transaction.repository;
 import family.fisa.hangangpay.domain.transaction.entity.Transaction;
 import family.fisa.hangangpay.domain.transaction.entity.TransactionStatus;
 import family.fisa.hangangpay.domain.transaction.entity.TransactionType;
+import jakarta.persistence.LockModeType;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
-import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Limit;
@@ -13,6 +13,7 @@ import org.springframework.data.domain.ScrollPosition;
 import org.springframework.data.domain.Window;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -31,6 +32,12 @@ public interface TransactionJpaRepository extends JpaRepository<Transaction, Lon
                 "toWallet"
             })
     Optional<Transaction> findByTransactionUuid(String transactionUuid);
+
+    /** 행을 잠그며 조회. 지갑이나 사용자 행까지 잠그지 않도록 fetch join을 쓰지 않는다. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT t FROM Transaction t WHERE t.id = :id AND t.transactionType = :type")
+    Optional<Transaction> findByIdAndTransactionTypeForUpdate(
+            @Param("id") Long id, @Param("type") TransactionType type);
 
     /** 실행 선점 CAS - PENDING -> PROCESSING 원자적 전이. 영향 행 1=선점 성공, 0=비-PENDING */
     @Modifying(clearAutomatically = true)
@@ -165,11 +172,8 @@ public interface TransactionJpaRepository extends JpaRepository<Transaction, Lon
             @Param("threshold") LocalDateTime threshold,
             @Param("maxAttempts") int maxAttempts);
 
-    /** 원거래 UUID를 참조하는 특정 상태/타입 거래 존재 여부 */
-    boolean existsByOriginalTransactionUuidAndTransactionTypeAndStatus(
-            String originalTransactionUuid,
-            TransactionType transactionType,
-            TransactionStatus status);
+    /** 원거래 UUID를 참조하는 모든 거래(CANCEL) - 만들어진 순서 */
+    List<Transaction> findByOriginalTransactionUuidOrderById(String originalTransactionUuid);
 
     /** 거래 유형 SUCCESS 전체 기간 누적 금액 */
     @Query(
@@ -180,13 +184,6 @@ public interface TransactionJpaRepository extends JpaRepository<Transaction, Lon
                     + "  family.fisa.hangangpay.domain.transaction.entity.TransactionStatus.SUCCESS")
     BigDecimal sumAllSuccessByType(
             @Param("partyId") Long partyId, @Param("type") TransactionType type);
-
-    /** 복구 가능한 CANCEL 조회 - IN (UNKNOWN, PROCESSING) */
-    @EntityGraph(attributePaths = {"fromParty"})
-    Optional<Transaction> findByOriginalTransactionUuidAndTransactionTypeAndStatusIn(
-            String originalTransactionUuid,
-            TransactionType transactionType,
-            Collection<TransactionStatus> statuses);
 
     @Query(
             "SELECT t FROM Transaction t "

@@ -55,7 +55,13 @@ const FLOWS: Record<string, FlowConfig> = {
   '/merchant/payments/cancel/complete': {
     title: () => '결제가 취소되었습니다',
     amountLabel: '취소 금액',
-    rows: (s) => approvalRows(s, '취소 일시', 'confirmedAt'),
+    rows: (s) => [
+      ...approvalRows(s, '취소 일시', 'confirmedAt'),
+      {
+        label: '남은 결제 금액',
+        value: s.remainingAmount != null ? formatWon(s.remainingAmount as number) : '—',
+      },
+    ],
     actionLabel: '홈으로',
     actionPath: '/merchant/home',
   },

@@ -25,6 +25,11 @@ export const ApiErrorCode = {
   PAYMENT_ALREADY_PROCESSING: 'PAYMENT_ALREADY_PROCESSING',
   PAYMENT_FAILED: 'PAYMENT_FAILED',
   PAYMENT_NOT_RECOVERABLE: 'PAYMENT_NOT_RECOVERABLE',
+
+  CANCEL_FAILED: 'CANCEL_FAILED',
+  CANCEL_ALREADY_FAILED: 'CANCEL_ALREADY_FAILED',
+  CANCEL_AMOUNT_EXCEEDED: 'CANCEL_AMOUNT_EXCEEDED',
+  CANCEL_NOT_FOUND: 'CANCEL_NOT_FOUND',
 } as const
 
 export type ApiErrorCode = (typeof ApiErrorCode)[keyof typeof ApiErrorCode]
@@ -56,6 +61,11 @@ export const apiErrorMessages: Record<ApiErrorCode, string> = {
   [ApiErrorCode.PAYMENT_ALREADY_PROCESSING]: '이미 처리 중인 결제 요청입니다.',
   [ApiErrorCode.PAYMENT_FAILED]: '결제 처리에 실패했습니다.',
   [ApiErrorCode.PAYMENT_NOT_RECOVERABLE]: '결제되지 않았습니다. 다시 시도해 주세요.',
+
+  [ApiErrorCode.CANCEL_FAILED]: '결제 취소 처리에 실패했습니다.',
+  [ApiErrorCode.CANCEL_ALREADY_FAILED]: '이미 실패한 취소입니다.',
+  [ApiErrorCode.CANCEL_AMOUNT_EXCEEDED]: '취소할 수 있는 금액을 넘었습니다.',
+  [ApiErrorCode.CANCEL_NOT_FOUND]: '취소되지 않았습니다. 다시 시도해 주세요.',
 }
 
 // 타입 가드

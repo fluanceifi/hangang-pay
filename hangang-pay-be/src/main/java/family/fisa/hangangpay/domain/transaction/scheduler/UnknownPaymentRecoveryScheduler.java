@@ -8,7 +8,6 @@ import family.fisa.hangangpay.domain.transaction.service.TransactionCommandServi
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
@@ -75,26 +74,10 @@ public class UnknownPaymentRecoveryScheduler {
 
         for (Transaction cancelTx : targets) {
             String cancelUuid = cancelTx.getTransactionUuid();
-            // CANCEL의 fromParty = 가맹점 (createCancel이 방향을 뒤집음)
-            Long merchantPartyId = cancelTx.getFromParty().getId();
 
             try {
-                // originalTransactionUuid 로 원복 PAYMENT 조회 - recoverCancel 은 원본 id를 요구
-                Optional<Transaction> originalPaymentOpt =
-                        transactionRepository.findByTransactionUuid(
-                                cancelTx.getOriginalTransactionUuid());
-
-                if (originalPaymentOpt.isEmpty()) {
-                    // 원본 PAYMENT가 없으면 데이터 정합성 문제 — 재시도해도 해결 안 되므로 ERROR
-                    log.error(
-                            "취소 복구 불가: 원본 PAYMENT 없음. cancelUuid={}, originalUuid={}",
-                            cancelUuid,
-                            cancelTx.getOriginalTransactionUuid());
-                    continue;
-                }
-
                 transactionCommandService.recoverCancel(
-                        merchantPartyId, originalPaymentOpt.get().getId());
+                        cancelTx.getOriginalTransactionUuid(), cancelUuid);
 
             } catch (Exception e) {
                 // 개별 실패 — 전체 스케줄러를 중단하지 않고 다음 건 처리

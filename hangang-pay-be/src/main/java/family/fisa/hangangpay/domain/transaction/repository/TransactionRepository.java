@@ -19,6 +19,9 @@ public interface TransactionRepository {
 
     Optional<Transaction> findById(Long id);
 
+    /** 결제 행을 잠그며 조회 - 같은 결제의 취소를 한 건씩 처리하는 데 쓴다 */
+    Optional<Transaction> findPaymentByIdForUpdate(Long id);
+
     /** 비즈니스 식별자(transaction_uuid)로 단건 조회 - CANCEL 시 원본 PAYMENT 조회용 */
     Optional<Transaction> findByTransactionUuid(String transactionUuid);
 
@@ -60,7 +63,7 @@ public interface TransactionRepository {
     /** 만료 대상 - PAYMENT + PENDING + createdAt < threshold */
     int expireStalePendingPaymentIntents(LocalDateTime threshold, LocalDateTime now);
 
-    /** 같은 사용자가 같은 요청 키로 이미 저장한 결제 */
+    /** 같은 요청자(사용자/가맹점)가 같은 요청 키로 이미 저장한 결제나 취소 */
     Optional<Transaction> findByRequestKey(Long fromPartyId, String requestKey);
 
     /**
@@ -76,18 +79,11 @@ public interface TransactionRepository {
     /** 특정 시점 이후(inclusive)의 SUCCESS 거래 타입별 누적 금액 - 사용액 산정용 */
     BigDecimal sumSuccessByTypeSince(Long partyId, TransactionType type, LocalDateTime since);
 
-    /** 원거래 UUID를 참조하는 SUCCESS CANCEL 거래 존재 여부 */
-    boolean existsSuccessCancelByOriginalTransactionUuid(String originalTransactionUuid);
-
     /** 특정 거래 유형의 SUCCESS 누적 금액 (전체 기간) */
     BigDecimal sumAllSuccessByType(Long partyId, TransactionType type);
 
-    /** 원본 PAYMENT의 SUCCESS + CANCEL 존재 여부 확인 - 재취소 방지용 */
-    boolean existsSuccessCancelFor(String originalTransactionUuid);
-
-    /** 복구 가능한 CANCEL 조회 - CANCEL + status = UNKNOWN */
-    Optional<Transaction> findRecoverableCancelByOriginalTransactionUuid(
-            String originalTransactionUuid);
+    /** 원본 PAYMENT의 모든 CANCEL - 만들어진 순서 */
+    List<Transaction> findCancels(String originalTransactionUuid);
 
     List<Transaction> findMerchantPaymentsBetween(
             Long merchantPartyId,

@@ -10,6 +10,7 @@ import family.fisa.hangangpaybank.domain.institution.entity.BankAccount;
 import family.fisa.hangangpaybank.domain.institution.repository.BankAccountRepository;
 import family.fisa.hangangpaybank.domain.institution.repository.BankWalletRepository;
 import family.fisa.hangangpaybank.domain.transaction.BankFixture;
+import family.fisa.hangangpaybank.domain.transaction.code.error.TransactionErrorCode;
 import family.fisa.hangangpaybank.domain.transaction.dto.request.CancelRequest;
 import family.fisa.hangangpaybank.domain.transaction.dto.request.ChargeRequest;
 import family.fisa.hangangpaybank.domain.transaction.dto.request.ExchangeRequest;
@@ -170,18 +171,14 @@ class WalletLockConcurrencyTest {
     @Test
     @DisplayName("같은 사용자와 가맹점의 결제와 취소가 섞여도 교착 없이 금액이 맞는다")
     void paymentsAndCancels_mixed_doNotDeadlock() throws Exception {
-        String user = fixture.saveWallet(10_000);
-        String merchant = fixture.saveWallet(10_000);
+        String user = fixture.saveWallet(15_000);
+        String merchant = fixture.saveWallet(5_000);
         List<Runnable> work = new ArrayList<>();
         for (int i = 0; i < REQUESTS / 2; i++) {
             PaymentRequest payment = payment(user, merchant, 1_000);
-            CancelRequest cancel =
-                    new CancelRequest(
-                            UUID.randomUUID().toString(),
-                            UUID.randomUUID().toString(),
-                            merchant,
-                            user,
-                            BigDecimal.valueOf(1_000));
+            PaymentRequest cancelled = payment(user, merchant, 1_000);
+            paymentExecutionService.payment(cancelled);
+            CancelRequest cancel = cancel(cancelled, 1_000);
             work.add(() -> paymentExecutionService.payment(payment));
             work.add(() -> paymentExecutionService.cancel(cancel));
         }
@@ -192,6 +189,51 @@ class WalletLockConcurrencyTest {
 
         assertThat(fixture.balance(user)).isEqualTo(10_000);
         assertThat(fixture.balance(merchant)).isEqualTo(10_000);
+    }
+
+    @Test
+    @DisplayName("10,000원 결제에 3,000원 취소 10건이 동시에 와도 3건만 성공하고 나머지는 금액 초과다")
+    void cancels_ofSamePayment_neverExceedPayment() throws Exception {
+        int rounds = 100;
+        int exceeded = 0;
+        long largest = 0;
+        List<Throwable> failures = new ArrayList<>();
+
+        for (int round = 0; round < rounds; round++) {
+            String user = fixture.saveWallet(10_000);
+            PaymentRequest payment = payment(user, fixture.saveWallet(90_000), 10_000);
+            paymentExecutionService.payment(payment);
+
+            failures.addAll(
+                    simultaneously(
+                            IntStream.range(0, REQUESTS)
+                                    .mapToObj(i -> cancel(payment, 3_000))
+                                    .<Runnable>map(r -> () -> paymentExecutionService.cancel(r))
+                                    .toList()));
+
+            long cancelled = fixture.balance(user);
+            largest = Math.max(largest, cancelled);
+            if (cancelled > 10_000) {
+                exceeded++;
+            }
+        }
+
+        log.info(
+                "동시 취소 {}회차, 한 번에 {}건: 결제 금액 초과={}, 가장 많이 취소된 금액={}",
+                rounds,
+                REQUESTS,
+                exceeded,
+                largest);
+        assertThat(exceeded).isZero();
+        assertThat(largest).isEqualTo(9_000);
+        assertThat(failures)
+                .hasSize(rounds * 7)
+                .allSatisfy(
+                        failure ->
+                                assertThat(failure)
+                                        .hasFieldOrPropertyWithValue(
+                                                "code",
+                                                TransactionErrorCode.CANCEL_AMOUNT_EXCEEDED));
     }
 
     /** 다른 트랜잭션이 행을 잠그고 있는 동안에도 요청이 끝나는지 확인한다. */
@@ -237,6 +279,15 @@ class WalletLockConcurrencyTest {
     private static PaymentRequest payment(String from, String to, long amount) {
         return new PaymentRequest(
                 UUID.randomUUID().toString(), from, to, BigDecimal.valueOf(amount));
+    }
+
+    private static CancelRequest cancel(PaymentRequest payment, long amount) {
+        return new CancelRequest(
+                UUID.randomUUID().toString(),
+                payment.transactionUuid(),
+                payment.toWalletAddress(),
+                payment.fromWalletAddress(),
+                BigDecimal.valueOf(amount));
     }
 
     /** 모두 준비된 뒤 한꺼번에 실행하고, 실패한 것의 예외를 돌려준다. */

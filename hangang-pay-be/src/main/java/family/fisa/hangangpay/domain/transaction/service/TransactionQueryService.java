@@ -10,6 +10,7 @@ import family.fisa.hangangpay.domain.transaction.dto.response.*;
 import family.fisa.hangangpay.domain.transaction.entity.Transaction;
 import family.fisa.hangangpay.domain.transaction.entity.TransactionStatus;
 import family.fisa.hangangpay.domain.transaction.entity.TransactionType;
+import family.fisa.hangangpay.domain.transaction.internal.cancel.CancelChain;
 import family.fisa.hangangpay.domain.transaction.repository.TransactionRepository;
 import family.fisa.hangangpay.domain.user.code.error.UserErrorCode;
 import family.fisa.hangangpay.domain.user.entity.User;
@@ -18,6 +19,7 @@ import family.fisa.hangangpay.global.exception.BusinessException;
 import family.fisa.hangangpay.global.pagination.CursorPageRequest;
 import family.fisa.hangangpay.global.pagination.CursorPageResponse;
 import family.fisa.hangangpay.global.pagination.PaginationService;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -211,7 +213,7 @@ public class TransactionQueryService {
         return MerchantPaymentDetailResponse.of(
                 transaction.getTransactionType(),
                 MerchantPaymentDetail.from(
-                        transaction, payerName, isMerchantPaymentCancelAvailable(transaction)));
+                        transaction, payerName, getCancellableAmount(transaction)));
     }
 
     /** 사용자 충전 상세 내역 조회 */
@@ -343,12 +345,16 @@ public class TransactionQueryService {
         return transaction.getFromParty().getId();
     }
 
-    /** 가맹점이 해당 결제에 대해 취소 가능 여부 확인 */
-    private boolean isMerchantPaymentCancelAvailable(Transaction transaction) {
-        return transaction.getTransactionType() == TransactionType.PAYMENT
-                && transaction.getStatus() == TransactionStatus.SUCCESS
-                && !transactionRepository.existsSuccessCancelByOriginalTransactionUuid(
-                        transaction.getTransactionUuid());
+    /** 가맹점이 해당 결제에서 더 취소할 수 있는 금액. 취소할 수 없는 거래면 0 */
+    private BigDecimal getCancellableAmount(Transaction transaction) {
+        if (transaction.getTransactionType() != TransactionType.PAYMENT
+                || transaction.getStatus() != TransactionStatus.SUCCESS) {
+            return BigDecimal.ZERO;
+        }
+        return new CancelChain(
+                        transaction,
+                        transactionRepository.findCancels(transaction.getTransactionUuid()))
+                .remainingAmount();
     }
 
     /** 결제에 해당하는지 확인(PAYMENT/CANCEL) */

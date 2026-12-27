@@ -82,6 +82,14 @@ class TransactionQueryServiceTest {
         return User.builder().party(party(partyId)).username(name).build();
     }
 
+    private static Transaction cancel(String amount, TransactionStatus status) {
+        return Transaction.builder()
+                .transactionType(TransactionType.CANCEL)
+                .status(status)
+                .amount(new BigDecimal(amount))
+                .build();
+    }
+
     private Transaction mockTx(Long id, Party fromParty, Party toParty, TransactionType type) {
         Transaction tx = mock(Transaction.class);
         lenient().when(tx.getId()).thenReturn(id);
@@ -495,6 +503,35 @@ class TransactionQueryServiceTest {
             assertThat(result.detail().approvalNumber()).isEqualTo("APV-2026-00000001");
             assertThat(result.detail().paymentStatus()).isEqualTo("SUCCESS");
             assertThat(result.detail().cancelAvailable()).isTrue();
+            assertThat(result.detail().cancellableAmount()).isEqualByComparingTo("10000");
+        }
+
+        @Test
+        @DisplayName("정상: 일부를 취소한 PAYMENT는 남은 금액만큼 취소할 수 있다고 반환")
+        void success_paymentPartiallyCanceled() {
+            Transaction tx =
+                    mockTx(
+                            TRANSACTION_ID,
+                            party(PARTY_ID),
+                            merchantParty(MERCHANT_PARTY_ID),
+                            TransactionType.PAYMENT);
+            when(transactionRepository.findDetailByIdAndTypes(
+                            eq(TRANSACTION_ID),
+                            eq(List.of(TransactionType.PAYMENT, TransactionType.CANCEL))))
+                    .thenReturn(Optional.of(tx));
+            when(transactionRepository.findCancels("transaction-uuid-1"))
+                    .thenReturn(
+                            List.of(
+                                    cancel("3000", TransactionStatus.SUCCESS),
+                                    cancel("5000", TransactionStatus.FAILED)));
+
+            MerchantPaymentDetail detail =
+                    transactionQueryService
+                            .getMerchantPaymentDetail(MERCHANT_PARTY_ID, TRANSACTION_ID)
+                            .detail();
+
+            assertThat(detail.cancelAvailable()).isTrue();
+            assertThat(detail.cancellableAmount()).isEqualByComparingTo("7000");
         }
 
         @Test
@@ -510,9 +547,8 @@ class TransactionQueryServiceTest {
                             eq(TRANSACTION_ID),
                             eq(List.of(TransactionType.PAYMENT, TransactionType.CANCEL))))
                     .thenReturn(Optional.of(tx));
-            when(transactionRepository.existsSuccessCancelByOriginalTransactionUuid(
-                            "transaction-uuid-1"))
-                    .thenReturn(true);
+            when(transactionRepository.findCancels("transaction-uuid-1"))
+                    .thenReturn(List.of(cancel("10000", TransactionStatus.SUCCESS)));
             when(userRepository.findByParty_Id(PARTY_ID))
                     .thenReturn(Optional.of(user(PARTY_ID, "김한강")));
 
@@ -523,6 +559,7 @@ class TransactionQueryServiceTest {
             assertThat(result.transactionType()).isEqualTo(TransactionType.PAYMENT);
             assertThat(result.detail().transactionType()).isEqualTo(TransactionType.PAYMENT);
             assertThat(result.detail().cancelAvailable()).isFalse();
+            assertThat(result.detail().cancellableAmount()).isEqualByComparingTo("0");
         }
 
         @Test

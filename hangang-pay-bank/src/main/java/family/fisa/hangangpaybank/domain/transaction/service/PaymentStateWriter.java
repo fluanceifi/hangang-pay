@@ -44,14 +44,44 @@ public class PaymentStateWriter {
         return walletLedgerRepository.findFirstByTransactionUuid(transactionUuid);
     }
 
-    /** 결제/취소 성공 WalletLedger를 부모 트랜잭션 안에서 저장한다. */
+    /**
+     * 이 결제에서 더 취소할 수 있는 금액. userWallet이 merchantWallet에 낸 결제가 아니면 비어 있다.
+     *
+     * <p>두 지갑을 잠근 뒤에 불러야 방금 끝난 취소까지 빠진다.
+     */
+    public Optional<BigDecimal> findCancellableAmount(
+            String paymentUuid, BankWallet userWallet, BankWallet merchantWallet) {
+        return findSuccessLedger(paymentUuid, userWallet, WalletLedgerDirection.DEBIT)
+                .flatMap(
+                        paid ->
+                                findSuccessLedger(
+                                        paymentUuid, merchantWallet, WalletLedgerDirection.CREDIT))
+                .map(
+                        received ->
+                                received.getAmount()
+                                        .subtract(
+                                                walletLedgerRepository.sumCancelled(paymentUuid)));
+    }
+
+    /** 결제 성공 WalletLedger를 부모 트랜잭션 안에서 저장한다. */
     public LocalDateTime saveSuccessWalletLedgers(
             BankWallet fromWallet, BankWallet toWallet, String transactionUuid, BigDecimal amount) {
+        return saveSuccessWalletLedgers(fromWallet, toWallet, transactionUuid, null, amount);
+    }
+
+    /** 결제/취소 성공 WalletLedger를 부모 트랜잭션 안에서 저장한다. 취소면 원본 결제의 transactionUuid도 남긴다. */
+    public LocalDateTime saveSuccessWalletLedgers(
+            BankWallet fromWallet,
+            BankWallet toWallet,
+            String transactionUuid,
+            String originalTransactionUuid,
+            BigDecimal amount) {
         LocalDateTime confirmedAt = LocalDateTime.now();
         saveWalletLedgerPair(
                 fromWallet,
                 toWallet,
                 transactionUuid,
+                originalTransactionUuid,
                 amount,
                 WalletLedgerStatus.SUCCESS,
                 confirmedAt);
@@ -64,7 +94,13 @@ public class PaymentStateWriter {
     public void saveFailedWalletLedgers(
             BankWallet fromWallet, BankWallet toWallet, String transactionUuid, BigDecimal amount) {
         saveWalletLedgerPair(
-                fromWallet, toWallet, transactionUuid, amount, WalletLedgerStatus.FAILED, null);
+                fromWallet,
+                toWallet,
+                transactionUuid,
+                null,
+                amount,
+                WalletLedgerStatus.FAILED,
+                null);
         log.info("[payment] WalletLedger FAILED 저장 완료. uuid={}", transactionUuid);
     }
 
@@ -78,7 +114,13 @@ public class PaymentStateWriter {
         BankWallet fromWallet = fetchBankWallet(fromWalletAddress);
         BankWallet toWallet = fetchBankWallet(toWalletAddress);
         saveWalletLedgerPair(
-                fromWallet, toWallet, transactionUuid, amount, WalletLedgerStatus.FAILED, null);
+                fromWallet,
+                toWallet,
+                transactionUuid,
+                null,
+                amount,
+                WalletLedgerStatus.FAILED,
+                null);
         log.info("[payment] WalletLedger FAILED 저장 완료. uuid={}", transactionUuid);
     }
 
@@ -125,16 +167,28 @@ public class PaymentStateWriter {
         throw new BusinessException(TransactionErrorCode.TRANSACTION_ALREADY_FAILED);
     }
 
+    private Optional<WalletLedger> findSuccessLedger(
+            String transactionUuid, BankWallet wallet, WalletLedgerDirection direction) {
+        return walletLedgerRepository
+                .findByTransactionUuidAndBankWallet(transactionUuid, wallet)
+                .filter(
+                        ledger ->
+                                ledger.getDirection() == direction
+                                        && ledger.getStatus() == WalletLedgerStatus.SUCCESS);
+    }
+
     private void saveWalletLedgerPair(
             BankWallet fromWallet,
             BankWallet toWallet,
             String transactionUuid,
+            String originalTransactionUuid,
             BigDecimal amount,
             WalletLedgerStatus status,
             LocalDateTime confirmedAt) {
         walletLedgerRepository.save(
                 WalletLedger.builder()
                         .transactionUuid(transactionUuid)
+                        .originalTransactionUuid(originalTransactionUuid)
                         .bankWallet(fromWallet)
                         .direction(WalletLedgerDirection.DEBIT)
                         .status(status)
@@ -145,6 +199,7 @@ public class PaymentStateWriter {
         walletLedgerRepository.save(
                 WalletLedger.builder()
                         .transactionUuid(transactionUuid)
+                        .originalTransactionUuid(originalTransactionUuid)
                         .bankWallet(toWallet)
                         .direction(WalletLedgerDirection.CREDIT)
                         .status(status)

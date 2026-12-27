@@ -171,9 +171,11 @@ class PaymentExecutionServiceTest {
                 .willReturn(Optional.of(to));
         given(paymentStateWriter.findExisting("uuid-6")).willReturn(Optional.empty());
         given(contractCallService.isMerchant(FROM_ADDRESS)).willReturn(true);
+        given(paymentStateWriter.findCancellableAmount("orig-1", to, from))
+                .willReturn(Optional.of(AMOUNT));
         given(
                         paymentStateWriter.saveSuccessWalletLedgers(
-                                eq(from), eq(to), eq("uuid-6"), eq(AMOUNT)))
+                                eq(from), eq(to), eq("uuid-6"), eq("orig-1"), eq(AMOUNT)))
                 .willReturn(LocalDateTime.now());
         given(syncRequester.request(any())).willReturn(new BlockchainSyncRequestResult(1L, 1L));
 

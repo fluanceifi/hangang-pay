@@ -14,8 +14,6 @@ import family.fisa.hangangpay.domain.transaction.code.TransactionErrorCode;
 import family.fisa.hangangpay.domain.transaction.dto.request.PaymentCancelRequest;
 import family.fisa.hangangpay.domain.transaction.dto.request.PaymentExecuteRequest;
 import family.fisa.hangangpay.domain.transaction.entity.TransactionStatus;
-import family.fisa.hangangpay.domain.transaction.internal.cancel.CancelIdempotencyDecision;
-import family.fisa.hangangpay.domain.transaction.internal.cancel.CancelIdempotencyStore;
 import family.fisa.hangangpay.domain.transaction.internal.cancel.CancelLockManager;
 import family.fisa.hangangpay.domain.transaction.internal.payment.PaymentIdempotencyDecision;
 import family.fisa.hangangpay.domain.transaction.internal.payment.PaymentIdempotencyStore;
@@ -23,10 +21,12 @@ import family.fisa.hangangpay.domain.transaction.internal.payment.PaymentLockMan
 import family.fisa.hangangpay.domain.transaction.internal.payment.PaymentRateLimiter;
 import family.fisa.hangangpay.domain.transaction.scheduler.UnknownPaymentRecoveryScheduler;
 import family.fisa.hangangpay.global.exception.BusinessException;
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import net.javacrumbs.shedlock.core.LockProvider;
@@ -73,7 +73,6 @@ class BankResponseIntegrationTest {
     @MockitoBean private PaymentIdempotencyStore paymentIdempotencyStore;
     @MockitoBean private PaymentRateLimiter paymentRateLimiter;
     @MockitoBean private CancelLockManager cancelLockManager;
-    @MockitoBean private CancelIdempotencyStore cancelIdempotencyStore;
 
     private Payer payer;
 
@@ -102,8 +101,6 @@ class BankResponseIntegrationTest {
                 .willReturn(PaymentIdempotencyDecision.newRequest());
         given(cancelLockManager.withCancelLock(any(), any()))
                 .willAnswer(invocation -> invocation.<Supplier<?>>getArgument(1).get());
-        given(cancelIdempotencyStore.beginCancel(any(), any()))
-                .willReturn(CancelIdempotencyDecision.newRequest());
         payer = fixture.savePayer();
     }
 
@@ -380,7 +377,10 @@ class BankResponseIntegrationTest {
                                 .executeCancel(
                                         payer.merchantPartyId(),
                                         fixture.transactionId(originalUuid),
-                                        new PaymentCancelRequest(PaymentFixture.PIN))
+                                        new PaymentCancelRequest(
+                                                PaymentFixture.PIN,
+                                                new BigDecimal("10000"),
+                                                UUID.randomUUID().toString()))
                                 .status());
     }
 

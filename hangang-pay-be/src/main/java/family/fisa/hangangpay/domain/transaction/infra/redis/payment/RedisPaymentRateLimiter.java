@@ -18,6 +18,7 @@ public class RedisPaymentRateLimiter implements PaymentRateLimiter {
     private static final String INTENT_KEY_PREFIX = "payment:rate:intent:";
     private static final String EXECUTE_KEY_PREFIX = "payment:rate:execute:";
     private static final String RECOVERY_KEY_PREFIX = "payment:rate:recovery:";
+    private static final String CANCEL_KEY_PREFIX = "payment:rate:cancel:";
     private static final String BANK_OUTBOUND_KEY = "payment:rate:bank-outbound";
 
     private static final Duration TOKEN_BUCKET_TTL = Duration.ofMinutes(30);
@@ -34,6 +35,9 @@ public class RedisPaymentRateLimiter implements PaymentRateLimiter {
     private static final double BANK_OUTBOUND_REFILL_RATE_PER_MS = 10.0d / 1_000;
 
     private static final long RECOVERY_LIMIT = 3L;
+
+    private static final Duration CANCEL_WINDOW = Duration.ofMinutes(10);
+    private static final long CANCEL_LIMIT = 20L;
 
     private static final DefaultRedisScript<Long> TOKEN_BUCKET_SCRIPT =
             new DefaultRedisScript<>(
@@ -116,6 +120,11 @@ public class RedisPaymentRateLimiter implements PaymentRateLimiter {
     @Override
     public void checkRecoveryRateLimit(Long partyId, String transactionUuid) {
         checkSlidingWindow(RECOVERY_KEY_PREFIX + partyId, RECOVERY_WINDOW, RECOVERY_LIMIT);
+    }
+
+    @Override
+    public void checkCancelRateLimit(Long merchantPartyId) {
+        checkSlidingWindow(CANCEL_KEY_PREFIX + merchantPartyId, CANCEL_WINDOW, CANCEL_LIMIT);
     }
 
     @Override

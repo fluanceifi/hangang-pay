@@ -14,7 +14,11 @@ import lombok.NoArgsConstructor;
 @Entity
 @Table(
         name = "wallet_ledger",
-        uniqueConstraints = @UniqueConstraint(columnNames = {"transaction_uuid", "bank_wallet_id"}))
+        uniqueConstraints = @UniqueConstraint(columnNames = {"transaction_uuid", "bank_wallet_id"}),
+        indexes =
+                @Index(
+                        name = "idx_wallet_ledger_original_transaction_uuid",
+                        columnList = "original_transaction_uuid"))
 @Getter
 @Builder
 @AllArgsConstructor
@@ -27,6 +31,10 @@ public class WalletLedger extends BaseEntity {
 
     @Column(name = "transaction_uuid", nullable = false, length = 36)
     private String transactionUuid;
+
+    /** 취소한 결제의 transactionUuid. 한 결제에서 취소된 금액을 더할 때 쓰므로 성공한 취소에만 남긴다. */
+    @Column(name = "original_transaction_uuid", length = 36)
+    private String originalTransactionUuid;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "bank_wallet_id", nullable = false)

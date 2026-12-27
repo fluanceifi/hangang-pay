@@ -12,6 +12,7 @@ import family.fisa.hangangpay.domain.merchant.repository.MerchantRepository;
 import family.fisa.hangangpay.domain.party.entity.Party;
 import family.fisa.hangangpay.domain.party.entity.PartyType;
 import family.fisa.hangangpay.domain.transaction.code.TransactionErrorCode;
+import family.fisa.hangangpay.domain.transaction.dto.request.PaymentCancelRequest;
 import family.fisa.hangangpay.domain.transaction.dto.response.PaymentCancelResponse;
 import family.fisa.hangangpay.domain.transaction.entity.Transaction;
 import family.fisa.hangangpay.domain.transaction.entity.TransactionStatus;
@@ -44,6 +45,9 @@ class CancelExecutionStateWriterTest {
     private static final Long CANCEL_TRANSACTION_ID = 200L;
     private static final String TRANSACTION_UUID = "11111111-1111-1111-1111-111111111111";
     private static final String CANCEL_UUID = "22222222-2222-2222-2222-222222222222";
+    private static final String REQUEST_KEY = "44444444-4444-4444-4444-444444444444";
+    private static final PaymentCancelRequest CANCEL_REQUEST =
+            new PaymentCancelRequest("123456", new BigDecimal("4000"), REQUEST_KEY);
 
     @Mock private TransactionRepository transactionRepository;
     @Mock private MerchantRepository merchantRepository;
@@ -67,27 +71,25 @@ class CancelExecutionStateWriterTest {
         Transaction original = paymentTransaction(MERCHANT_PARTY_ID, TransactionStatus.SUCCESS);
 
         // 2. 전 단계 검증 통과 설정
-        given(
-                        transactionRepository.findDetailByIdAndTypes(
-                                TRANSACTION_ID, List.of(TransactionType.PAYMENT)))
+        given(transactionRepository.findPaymentByIdForUpdate(TRANSACTION_ID))
                 .willReturn(Optional.of(original));
         given(merchantRepository.findByParty_Id(MERCHANT_PARTY_ID))
                 .willReturn(Optional.of(merchant("pin-hash")));
         given(passwordEncoder.matches("123456", "pin-hash")).willReturn(true);
-        given(transactionRepository.existsSuccessCancelFor(TRANSACTION_UUID)).willReturn(false);
         // 3. save는 전달받은 객체를 그대로 반환 (JPA id 채번 생략)
         given(transactionRepository.save(any(Transaction.class)))
                 .willAnswer(invocation -> invocation.getArgument(0));
 
         // 4. 실행
         CancelExecutionPrepared result =
-                cancelExecutionStateWriter.prepareCancel(
-                        MERCHANT_PARTY_ID, TRANSACTION_ID, "123456");
+                cancelExecutionStateWriter
+                        .prepareCancel(MERCHANT_PARTY_ID, TRANSACTION_ID, CANCEL_REQUEST)
+                        .prepared();
 
         // 5. 취소 방향 검증 - 원본 PAYMENT의 역방향 (가맹점 -> 소비자)
         assertThat(result.fromWalletAddress()).isEqualTo("0x-merchant");
         assertThat(result.toWalletAddress()).isEqualTo("0x-user");
-        assertThat(result.amount()).isEqualByComparingTo("10000");
+        assertThat(result.amount()).isEqualByComparingTo("4000");
         assertThat(result.originalTransactionUuid()).isEqualTo(TRANSACTION_UUID);
 
         // 6. 저장된 CANCEL 거래 내용 검증 - save() 이후 markProcessing()이 호출되어 PROCESSING이어야 함
@@ -96,6 +98,8 @@ class CancelExecutionStateWriterTest {
         Transaction cancelTx = captor.getValue();
         assertThat(cancelTx.getTransactionType()).isEqualTo(TransactionType.CANCEL);
         assertThat(cancelTx.getOriginalTransactionUuid()).isEqualTo(TRANSACTION_UUID);
+        assertThat(cancelTx.getPrevTransactionUuid()).isEqualTo(TRANSACTION_UUID);
+        assertThat(cancelTx.getRequestKey()).isEqualTo(REQUEST_KEY);
         assertThat(cancelTx.getStatus()).isEqualTo(TransactionStatus.PROCESSING);
     }
 
@@ -104,16 +108,14 @@ class CancelExecutionStateWriterTest {
     void prepareCancel_failsWhenMerchantIsNotReceiver() {
         // 1. toParty가 다른 가맹점(OTHER_PARTY_ID)인 거래
         Transaction original = paymentTransaction(OTHER_PARTY_ID, TransactionStatus.SUCCESS);
-        given(
-                        transactionRepository.findDetailByIdAndTypes(
-                                TRANSACTION_ID, List.of(TransactionType.PAYMENT)))
+        given(transactionRepository.findPaymentByIdForUpdate(TRANSACTION_ID))
                 .willReturn(Optional.of(original));
 
         // 2. 현재 세션 가맹점(MERCHANT_PARTY_ID)이 아닌 거래를 취소하려 하면 거부
         assertThatThrownBy(
                         () ->
                                 cancelExecutionStateWriter.prepareCancel(
-                                        MERCHANT_PARTY_ID, TRANSACTION_ID, "123456"))
+                                        MERCHANT_PARTY_ID, TRANSACTION_ID, CANCEL_REQUEST))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("code", TransactionErrorCode.PAYMENT_CANCEL_FORBIDDEN);
     }
@@ -123,16 +125,14 @@ class CancelExecutionStateWriterTest {
     void prepareCancel_failsWhenPaymentNotSuccess() {
         // 1. PENDING 상태 거래 - 아직 Bank 실행 전이라 취소 불가
         Transaction original = paymentTransaction(MERCHANT_PARTY_ID, TransactionStatus.PENDING);
-        given(
-                        transactionRepository.findDetailByIdAndTypes(
-                                TRANSACTION_ID, List.of(TransactionType.PAYMENT)))
+        given(transactionRepository.findPaymentByIdForUpdate(TRANSACTION_ID))
                 .willReturn(Optional.of(original));
 
         // 2. 취소 불가 상태 오류 발생
         assertThatThrownBy(
                         () ->
                                 cancelExecutionStateWriter.prepareCancel(
-                                        MERCHANT_PARTY_ID, TRANSACTION_ID, "123456"))
+                                        MERCHANT_PARTY_ID, TRANSACTION_ID, CANCEL_REQUEST))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("code", TransactionErrorCode.PAYMENT_NOT_CANCELLABLE);
     }
@@ -142,9 +142,7 @@ class CancelExecutionStateWriterTest {
     void prepareCancel_failsWhenPinMismatch() {
         // 1. 유효한 PAYMENT 거래 설정
         Transaction original = paymentTransaction(MERCHANT_PARTY_ID, TransactionStatus.SUCCESS);
-        given(
-                        transactionRepository.findDetailByIdAndTypes(
-                                TRANSACTION_ID, List.of(TransactionType.PAYMENT)))
+        given(transactionRepository.findPaymentByIdForUpdate(TRANSACTION_ID))
                 .willReturn(Optional.of(original));
         given(merchantRepository.findByParty_Id(MERCHANT_PARTY_ID))
                 .willReturn(Optional.of(merchant("pin-hash")));
@@ -155,34 +153,12 @@ class CancelExecutionStateWriterTest {
         assertThatThrownBy(
                         () ->
                                 cancelExecutionStateWriter.prepareCancel(
-                                        MERCHANT_PARTY_ID, TRANSACTION_ID, "wrong-pin"))
+                                        MERCHANT_PARTY_ID,
+                                        TRANSACTION_ID,
+                                        new PaymentCancelRequest(
+                                                "wrong-pin", new BigDecimal("4000"), REQUEST_KEY)))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("code", TransactionErrorCode.INVALID_PAYMENT_PIN);
-    }
-
-    @Test
-    @DisplayName("동일 원본에 SUCCESS CANCEL이 이미 존재하면 재취소가 거부된다")
-    void prepareCancel_failsWhenAlreadyCancelled() {
-        // 1. 유효한 PAYMENT 거래 설정 - PIN까지 통과
-        Transaction original = paymentTransaction(MERCHANT_PARTY_ID, TransactionStatus.SUCCESS);
-        given(
-                        transactionRepository.findDetailByIdAndTypes(
-                                TRANSACTION_ID, List.of(TransactionType.PAYMENT)))
-                .willReturn(Optional.of(original));
-        given(merchantRepository.findByParty_Id(MERCHANT_PARTY_ID))
-                .willReturn(Optional.of(merchant("pin-hash")));
-        given(passwordEncoder.matches("123456", "pin-hash")).willReturn(true);
-        // 2. 이미 SUCCESS CANCEL이 존재
-        given(transactionRepository.existsSuccessCancelFor(TRANSACTION_UUID)).willReturn(true);
-
-        // 3. 이미 취소된 결제 오류 발생
-        assertThatThrownBy(
-                        () ->
-                                cancelExecutionStateWriter.prepareCancel(
-                                        MERCHANT_PARTY_ID, TRANSACTION_ID, "123456"))
-                .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue(
-                        "code", TransactionErrorCode.PAYMENT_ALREADY_CANCELLED);
     }
 
     // ===== completeSuccess =====
@@ -194,8 +170,7 @@ class CancelExecutionStateWriterTest {
         Transaction cancelTx = cancelTransaction();
         LocalDateTime confirmedAt = LocalDateTime.of(2026, 5, 27, 14, 0);
 
-        given(transactionRepository.findByTransactionUuid(CANCEL_UUID))
-                .willReturn(Optional.of(cancelTx));
+        givenCancel(cancelTx);
 
         // 2. completeSuccess 실행
         PaymentCancelResponse response =
@@ -213,7 +188,8 @@ class CancelExecutionStateWriterTest {
         // 5. 응답 필드 검증
         assertThat(response.status()).isEqualTo(TransactionStatus.SUCCESS); // 성공 확정 상태
         assertThat(response.transactionUuid()).isEqualTo(CANCEL_UUID);
-        assertThat(response.amount()).isEqualByComparingTo("10000");
+        assertThat(response.amount()).isEqualByComparingTo("4000");
+        assertThat(response.remainingAmount()).isEqualByComparingTo("6000");
         assertThat(response.confirmedAt()).isEqualTo(confirmedAt);
     }
 
@@ -240,8 +216,7 @@ class CancelExecutionStateWriterTest {
     void markUnknown_savesUnknownCancelTransaction() {
         // 1. prepareCancel이 이미 PROCESSING으로 커밋해놓은 CANCEL 거래
         Transaction cancelTx = cancelTransaction();
-        given(transactionRepository.findByTransactionUuid(CANCEL_UUID))
-                .willReturn(Optional.of(cancelTx));
+        givenCancel(cancelTx);
 
         // 2. markUnknown 실행
         PaymentCancelResponse response = cancelExecutionStateWriter.markUnknown(CANCEL_UUID);
@@ -253,72 +228,11 @@ class CancelExecutionStateWriterTest {
         // 4. 응답 검증 — 은행 확정 전이므로 confirmedAt 없음
         assertThat(response.status()).isEqualTo(TransactionStatus.UNKNOWN);
         assertThat(response.transactionUuid()).isEqualTo(CANCEL_UUID);
+        assertThat(response.remainingAmount()).isEqualByComparingTo("10000");
         assertThat(response.confirmedAt()).isNull();
     }
 
     // ===== recovery =====
-
-    @Test
-    @DisplayName("취소 복구 준비 시 원본 소유권과 복구 가능한 CANCEL을 검증한다")
-    void prepareRecovery_validatesAndReturnsCancelTarget() {
-        Transaction original = paymentTransaction(MERCHANT_PARTY_ID, TransactionStatus.SUCCESS);
-        Transaction cancelTx = cancelTransaction(TransactionStatus.UNKNOWN);
-
-        given(
-                        transactionRepository.findDetailByIdAndTypes(
-                                TRANSACTION_ID, List.of(TransactionType.PAYMENT)))
-                .willReturn(Optional.of(original));
-        given(
-                        transactionRepository.findRecoverableCancelByOriginalTransactionUuid(
-                                TRANSACTION_UUID))
-                .willReturn(Optional.of(cancelTx));
-
-        CancelExecutionPrepared prepared =
-                cancelExecutionStateWriter.prepareRecovery(MERCHANT_PARTY_ID, TRANSACTION_ID);
-
-        assertThat(prepared.cancelTransactionUuid()).isEqualTo(CANCEL_UUID);
-        assertThat(prepared.originalTransactionUuid()).isEqualTo(TRANSACTION_UUID);
-        assertThat(prepared.fromWalletAddress()).isEqualTo("0x-merchant");
-        assertThat(prepared.toWalletAddress()).isEqualTo("0x-user");
-    }
-
-    @Test
-    @DisplayName("취소 복구 준비 시 가맹점이 원본 결제 수신자가 아니면 거부된다")
-    void prepareRecovery_rejectsWrongMerchant() {
-        Transaction original = paymentTransaction(OTHER_PARTY_ID, TransactionStatus.SUCCESS);
-        given(
-                        transactionRepository.findDetailByIdAndTypes(
-                                TRANSACTION_ID, List.of(TransactionType.PAYMENT)))
-                .willReturn(Optional.of(original));
-
-        assertThatThrownBy(
-                        () ->
-                                cancelExecutionStateWriter.prepareRecovery(
-                                        MERCHANT_PARTY_ID, TRANSACTION_ID))
-                .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("code", TransactionErrorCode.PAYMENT_CANCEL_FORBIDDEN);
-    }
-
-    @Test
-    @DisplayName("취소 복구 준비 시 복구 가능한 CANCEL이 없으면 거부된다")
-    void prepareRecovery_rejectsWhenNoRecoverableCancel() {
-        Transaction original = paymentTransaction(MERCHANT_PARTY_ID, TransactionStatus.SUCCESS);
-        given(
-                        transactionRepository.findDetailByIdAndTypes(
-                                TRANSACTION_ID, List.of(TransactionType.PAYMENT)))
-                .willReturn(Optional.of(original));
-        given(
-                        transactionRepository.findRecoverableCancelByOriginalTransactionUuid(
-                                TRANSACTION_UUID))
-                .willReturn(Optional.empty());
-
-        assertThatThrownBy(
-                        () ->
-                                cancelExecutionStateWriter.prepareRecovery(
-                                        MERCHANT_PARTY_ID, TRANSACTION_ID))
-                .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("code", TransactionErrorCode.CANCEL_NOT_RECOVERABLE);
-    }
 
     @Test
     @DisplayName("Bank SUCCESS 취소 복구 결과를 로컬 SUCCESS로 반영한다")
@@ -327,8 +241,7 @@ class CancelExecutionStateWriterTest {
         BankTransactionStatusResponse bankStatus =
                 bankStatus(TransactionStatus.SUCCESS, 888L, "0x-recovered-cancel");
 
-        given(transactionRepository.findByTransactionUuid(CANCEL_UUID))
-                .willReturn(Optional.of(cancelTx));
+        givenCancel(cancelTx);
 
         PaymentCancelResponse response =
                 cancelExecutionStateWriter.applyRecoveryResult(CANCEL_UUID, bankStatus);
@@ -345,8 +258,7 @@ class CancelExecutionStateWriterTest {
         Transaction cancelTx = cancelTransaction(TransactionStatus.UNKNOWN);
         BankTransactionStatusResponse bankStatus = bankStatus(TransactionStatus.FAILED, null, null);
 
-        given(transactionRepository.findByTransactionUuid(CANCEL_UUID))
-                .willReturn(Optional.of(cancelTx));
+        givenCancel(cancelTx);
 
         PaymentCancelResponse response =
                 cancelExecutionStateWriter.applyRecoveryResult(CANCEL_UUID, bankStatus);
@@ -362,8 +274,7 @@ class CancelExecutionStateWriterTest {
         BankTransactionStatusResponse bankStatus =
                 bankStatus(TransactionStatus.PROCESSING, null, null);
 
-        given(transactionRepository.findByTransactionUuid(CANCEL_UUID))
-                .willReturn(Optional.of(cancelTx));
+        givenCancel(cancelTx);
 
         PaymentCancelResponse response =
                 cancelExecutionStateWriter.applyRecoveryResult(CANCEL_UUID, bankStatus);
@@ -392,6 +303,16 @@ class CancelExecutionStateWriterTest {
     }
 
     // ===== 픽스처 =====
+
+    private void givenCancel(Transaction cancelTx) {
+        given(transactionRepository.findByTransactionUuid(CANCEL_UUID))
+                .willReturn(Optional.of(cancelTx));
+        given(transactionRepository.findByTransactionUuid(TRANSACTION_UUID))
+                .willReturn(
+                        Optional.of(
+                                paymentTransaction(MERCHANT_PARTY_ID, TransactionStatus.SUCCESS)));
+        given(transactionRepository.findCancels(TRANSACTION_UUID)).willReturn(List.of(cancelTx));
+    }
 
     private Transaction paymentTransaction(Long toPartyId, TransactionStatus status) {
         Party userParty = party(USER_PARTY_ID, PartyType.USER);
@@ -430,7 +351,7 @@ class CancelExecutionStateWriterTest {
                 .toParty(userParty)
                 .fromWallet(wallet(2L, merchantParty, "0x-merchant"))
                 .toWallet(wallet(1L, userParty, "0x-user"))
-                .amount(new BigDecimal("10000"))
+                .amount(new BigDecimal("4000"))
                 .build();
     }
 

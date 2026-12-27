@@ -33,10 +33,11 @@ import lombok.NoArgsConstructor;
  * discountRate            |   ✓    |    ✓     |    -    |   -
  * approvalNumber          |   -    |    ✓     |    ✓    |   ✓
  * itemName                |   -    |    -     |    ✓    |   -
- * requestKey              |   -    |    -     |    ✓    |   -
+ * requestKey              |   -    |    -     |    ✓    |   ✓
  * txHash                  |   ✓    |    ✓     |    ✓    |   ✓ (BankClient 응답에서 채움)
  * bankTransactionId       |   ✓    |    ✓     |    ✓    |   ✓
  * originalTransactionUuid |   -    |    -     |    -    |   ✓
+ * prevTransactionUuid     |   -    |    -     |    -    |   ✓
  * </pre>
  *
  * <p>유효성은 정적 팩토리 메서드(forCharge/forExchange/forPayment/forCancel)에서 강제.
@@ -47,7 +48,11 @@ import lombok.NoArgsConstructor;
         uniqueConstraints =
                 @UniqueConstraint(
                         name = "uk_transaction_from_party_request_key",
-                        columnNames = {"from_party_id", "request_key"}))
+                        columnNames = {"from_party_id", "request_key"}),
+        indexes =
+                @Index(
+                        name = "idx_transaction_original_transaction_uuid",
+                        columnList = "original_transaction_uuid"))
 @Getter
 @Builder
 @AllArgsConstructor
@@ -66,6 +71,10 @@ public class Transaction extends BaseEntity {
     /** CANCEL 전용 - 원본 PAYMENT의 transaction_uuid 참조 */
     @Column(name = "original_transaction_uuid", length = 36)
     private String originalTransactionUuid;
+
+    /** CANCEL 전용 - 바로 앞에 성공한 거래. 첫 취소면 원본 PAYMENT, 그다음부터는 마지막으로 성공한 CANCEL */
+    @Column(name = "prev_transaction_uuid", length = 36)
+    private String prevTransactionUuid;
 
     /** 거래 종류 (CHARGE / EXCHANGE / PAYMENT / CANCEL) */
     @Enumerated(EnumType.STRING)
@@ -127,7 +136,7 @@ public class Transaction extends BaseEntity {
     @Column(name = "item_name", length = 100)
     private String itemName;
 
-    /** PAYMENT 전용 - 결제창이 만든 요청 키. 한 사용자의 같은 키는 한 건만 저장된다 */
+    /** PAYMENT/CANCEL 전용 - 결제창과 취소 화면이 만든 요청 키. 한 요청자의 같은 키는 한 건만 저장된다 */
     @Column(name = "request_key", length = 36)
     private String requestKey;
 
@@ -214,18 +223,20 @@ public class Transaction extends BaseEntity {
                 .build();
     }
 
-    /** CANCEL: PAYMENT 역방향 transfer */
-    public Transaction createCancel(String cancelUuid) {
+    /** CANCEL: PAYMENT 역방향 transfer. 결제 금액의 일부만 취소할 수 있다 */
+    public Transaction createCancel(
+            String cancelUuid, String prevTransactionUuid, BigDecimal amount) {
         return Transaction.builder()
                 .transactionUuid(cancelUuid)
                 .originalTransactionUuid(this.transactionUuid)
+                .prevTransactionUuid(prevTransactionUuid)
                 .transactionType(TransactionType.CANCEL)
                 .status(TransactionStatus.PENDING)
                 .fromParty(this.toParty) // toParty = 기존 가맹점
                 .toParty(this.fromParty) // fromParty = 기존 소비자
                 .fromWallet(this.toWallet) // 기존 가맹점
                 .toWallet(this.fromWallet) // 기존 소비자
-                .amount(this.amount)
+                .amount(amount)
                 .approvalNumber(null) // save 이후 생성
                 .build();
     }
@@ -320,7 +331,7 @@ public class Transaction extends BaseEntity {
         }
     }
 
-    /** 결제창이 만든 요청 키 세팅 */
+    /** 화면이 만든 요청 키 세팅 */
     public void assignRequestKey(String requestKey) {
         this.requestKey = requestKey;
     }

@@ -72,6 +72,7 @@ export const mockMerchantPaymentDetail = {
     paymentStatus: 'SUCCESS',
     createdAt: daysAgo(0),
     cancelAvailable: true,
+    cancellableAmount: 8500,
   },
 }
 
@@ -149,5 +150,6 @@ export const mockPaymentCancelResult = {
   status: 'SUCCESS',
   approvalNumber: 'AP-2024-CANCEL-301',
   amount: 8500,
+  remainingAmount: 0,
   confirmedAt: new Date().toISOString(),
 }

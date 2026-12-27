@@ -17,7 +17,6 @@ import family.fisa.hangangpay.domain.transaction.repository.TransactionRepositor
 import family.fisa.hangangpay.domain.transaction.service.TransactionCommandService;
 import java.math.BigDecimal;
 import java.util.List;
-import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -41,19 +40,16 @@ class UnknownPaymentRecoverySchedulerTest {
     @InjectMocks private UnknownPaymentRecoveryScheduler scheduler;
 
     @Test
-    @DisplayName("UNKNOWN CANCEL마다 원본 PAYMENT를 조회해 recoverCancel을 호출한다")
+    @DisplayName("UNKNOWN CANCEL마다 recoverCancel을 호출한다")
     void resolveUnknownCancels_callsRecoverCancelForEachUnknown() {
         Transaction cancelTx = cancelTransaction(TransactionStatus.UNKNOWN, 0);
-        Transaction originalPayment = paymentTransaction();
 
         given(transactionRepository.findAllUnknownByType(TransactionType.CANCEL))
                 .willReturn(List.of(cancelTx));
-        given(transactionRepository.findByTransactionUuid(PAYMENT_UUID))
-                .willReturn(Optional.of(originalPayment));
 
         scheduler.resolveUnknownCancels();
 
-        verify(transactionCommandService).recoverCancel(MERCHANT_PARTY_ID, PAYMENT_ID);
+        verify(transactionCommandService).recoverCancel(PAYMENT_UUID, CANCEL_UUID);
     }
 
     @Test
@@ -61,19 +57,16 @@ class UnknownPaymentRecoverySchedulerTest {
     void resolveUnknownCancels_continuesAfterSingleFailure() {
         Transaction firstCancel = cancelTransaction(TransactionStatus.UNKNOWN, 0);
         Transaction secondCancel = cancelTransaction(TransactionStatus.UNKNOWN, 0);
-        Transaction originalPayment = paymentTransaction();
 
         given(transactionRepository.findAllUnknownByType(TransactionType.CANCEL))
                 .willReturn(List.of(firstCancel, secondCancel));
-        given(transactionRepository.findByTransactionUuid(PAYMENT_UUID))
-                .willReturn(Optional.of(originalPayment));
-        given(transactionCommandService.recoverCancel(MERCHANT_PARTY_ID, PAYMENT_ID))
+        given(transactionCommandService.recoverCancel(PAYMENT_UUID, CANCEL_UUID))
                 .willThrow(new RuntimeException("bank timeout"))
                 .willReturn(null);
 
         scheduler.resolveUnknownCancels();
 
-        verify(transactionCommandService, times(2)).recoverCancel(MERCHANT_PARTY_ID, PAYMENT_ID);
+        verify(transactionCommandService, times(2)).recoverCancel(PAYMENT_UUID, CANCEL_UUID);
     }
 
     @Test

@@ -23,6 +23,7 @@ import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -109,6 +110,8 @@ public class PaymentExecutionService {
                 toWallet.getBalance());
     }
 
+    /** 지갑을 잠그기 전에 이미 조회를 했으므로, 잠근 뒤에 방금 끝난 취소까지 보려면 READ_COMMITTED로 읽어야 한다. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public CancelResponse cancel(CancelRequest request) {
         log.info(
                 "[bank] cancel 시작. transactionUuid={}, originalTransactionUuid={}",
@@ -146,6 +149,7 @@ public class PaymentExecutionService {
         BankWallet toWallet = findBankWalletWithLock(request.toWalletAddress());
         BankWallet fromWallet = findBankWalletWithLock(request.fromWalletAddress());
 
+        ensureWithinPayment(request, toWallet, fromWallet);
         ensureSufficientBalance(fromWallet.getBalance(), request.amount());
 
         fromWallet.updateBalance(fromWallet.getBalance().subtract(request.amount()));
@@ -153,7 +157,11 @@ public class PaymentExecutionService {
 
         LocalDateTime confirmedAt =
                 paymentStateWriter.saveSuccessWalletLedgers(
-                        fromWallet, toWallet, request.transactionUuid(), request.amount());
+                        fromWallet,
+                        toWallet,
+                        request.transactionUuid(),
+                        request.originalTransactionUuid(),
+                        request.amount());
 
         syncRequester.request(
                 new CancelSyncRequest(
@@ -186,6 +194,22 @@ public class PaymentExecutionService {
                 .findByWalletAddressWithLock(normalizeAddress(walletAddress))
                 .orElseThrow(
                         () -> new BusinessException(InstitutionErrorCode.BANK_WALLET_NOT_FOUND));
+    }
+
+    /** 플랫폼도 남은 금액을 확인하지만, 돈을 움직이는 쪽에서 한 번 더 막는다. */
+    private void ensureWithinPayment(
+            CancelRequest request, BankWallet userWallet, BankWallet merchantWallet) {
+        BigDecimal cancellable =
+                paymentStateWriter
+                        .findCancellableAmount(
+                                request.originalTransactionUuid(), userWallet, merchantWallet)
+                        .orElseThrow(
+                                () ->
+                                        new BusinessException(
+                                                TransactionErrorCode.ORIGINAL_PAYMENT_NOT_FOUND));
+        if (request.amount().compareTo(cancellable) > 0) {
+            throw new BusinessException(TransactionErrorCode.CANCEL_AMOUNT_EXCEEDED);
+        }
     }
 
     private static void ensureSufficientBalance(BigDecimal balance, BigDecimal amount) {
