@@ -3,7 +3,6 @@ package family.fisa.hangangpay.domain.transaction.scheduler;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
-import static org.mockito.BDDMockito.willAnswer;
 
 import family.fisa.hangangpay.client.bank.BankClient;
 import family.fisa.hangangpay.client.bank.dto.PaymentRequest;
@@ -108,8 +107,6 @@ class PaymentExpiryConcurrencyTest {
     private void givenCollaborators() {
         given(paymentLockManager.withTransactionLock(any(), any()))
                 .willAnswer(invocation -> invocation.<Supplier<?>>getArgument(1).get());
-        given(paymentIdempotencyStore.beginExecution(any(), any(), any()))
-                .willReturn(PaymentIdempotencyDecision.newRequest());
         given(bankClient.payment(any()))
                 .willAnswer(
                         invocation -> {
@@ -122,15 +119,14 @@ class PaymentExpiryConcurrencyTest {
                                     BigDecimal.ZERO,
                                     BigDecimal.ZERO);
                         });
-        // 상태 확인은 끝났고 PROCESSING으로 바꾸기 직전인 순간에 만료 배치를 출발시킨다
-        willAnswer(
+        // 결제를 읽었고 PROCESSING으로 바꾸기 직전인 순간에 만료 배치를 출발시킨다
+        given(paymentIdempotencyStore.beginExecution(any(), any(), any()))
+                .willAnswer(
                         invocation -> {
                             statusChecked.countDown();
                             LockSupport.parkNanos(ThreadLocalRandom.current().nextLong(2_000_000));
-                            return null;
-                        })
-                .given(paymentRateLimiter)
-                .checkBankOutboundRateLimit();
+                            return PaymentIdempotencyDecision.newRequest();
+                        });
     }
 
     private void execute(Payer payer, String uuid) {

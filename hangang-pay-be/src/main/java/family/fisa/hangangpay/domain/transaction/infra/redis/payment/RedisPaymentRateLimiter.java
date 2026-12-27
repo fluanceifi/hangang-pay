@@ -109,8 +109,7 @@ public class RedisPaymentRateLimiter implements PaymentRateLimiter {
     }
 
     @Override
-    public void checkExecutionRateLimit(
-            Long partyId, Long merchantPartyId, String transactionUuid) {
+    public void checkExecutionRateLimit(Long partyId, String transactionUuid) {
         checkSlidingWindow(EXECUTE_KEY_PREFIX + partyId, EXECUTE_WINDOW, EXECUTE_LIMIT);
     }
 

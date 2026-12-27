@@ -16,12 +16,15 @@ import family.fisa.hangangpay.domain.transaction.dto.request.PaymentExecuteReque
 import family.fisa.hangangpay.domain.transaction.dto.response.PaymentExecutionResponse;
 import family.fisa.hangangpay.domain.transaction.entity.TransactionStatus;
 import family.fisa.hangangpay.domain.transaction.internal.payment.PaymentRateLimiter;
+import family.fisa.hangangpay.domain.user.code.error.UserErrorCode;
+import family.fisa.hangangpay.global.code.error.BaseErrorCode;
 import family.fisa.hangangpay.global.exception.BusinessException;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -110,6 +113,31 @@ class PaymentRetryIntegrationTest {
 
         assertThat(execute(uuid).status()).isEqualTo(TransactionStatus.SUCCESS);
         assertThat(bank.received()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("다시 실행: PIN을 한도만큼 틀리면 그다음에는 PIN이 맞는지 알려 주지 않는다")
+    void execute_afterWrongPins_doesNotCheckPin() {
+        String uuid = savePayment(TransactionStatus.PENDING);
+        AtomicInteger used = new AtomicInteger();
+        willAnswer(
+                        call -> {
+                            if (used.incrementAndGet() > 5) {
+                                throw new BusinessException(
+                                        TransactionErrorCode.PAYMENT_RATE_LIMIT_EXCEEDED);
+                            }
+                            return null;
+                        })
+                .given(paymentRateLimiter)
+                .checkExecutionRateLimit(any(), any());
+
+        for (int i = 0; i < 5; i++) {
+            assertRefused(uuid, "000000", UserErrorCode.INVALID_PIN_NUMBER);
+        }
+
+        assertRefused(uuid, "000000", TransactionErrorCode.PAYMENT_RATE_LIMIT_EXCEEDED);
+        assertRefused(uuid, PaymentFixture.PIN, TransactionErrorCode.PAYMENT_RATE_LIMIT_EXCEEDED);
+        assertThat(fixture.status(uuid)).isEqualTo(TransactionStatus.PENDING);
     }
 
     @Test
@@ -210,15 +238,20 @@ class PaymentRetryIntegrationTest {
     }
 
     private PaymentExecutionResponse execute(String uuid) {
+        return execute(uuid, PaymentFixture.PIN);
+    }
+
+    private PaymentExecutionResponse execute(String uuid, String pin) {
         return transactionCommandService.executePayment(
-                payer.userId(),
-                payer.partyId(),
-                uuid,
-                new PaymentExecuteRequest(PaymentFixture.PIN));
+                payer.userId(), payer.partyId(), uuid, new PaymentExecuteRequest(pin));
     }
 
     private void assertRefused(String uuid, TransactionErrorCode code) {
-        assertThatThrownBy(() -> execute(uuid))
+        assertRefused(uuid, PaymentFixture.PIN, code);
+    }
+
+    private void assertRefused(String uuid, String pin, BaseErrorCode code) {
+        assertThatThrownBy(() -> execute(uuid, pin))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("code", code);
     }

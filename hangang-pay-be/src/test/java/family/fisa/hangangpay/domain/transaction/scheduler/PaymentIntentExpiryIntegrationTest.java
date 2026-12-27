@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
-import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import family.fisa.hangangpay.client.bank.BankClient;
@@ -84,16 +83,13 @@ class PaymentIntentExpiryIntegrationTest {
         String uuid = savePending(11);
         given(paymentLockManager.withTransactionLock(any(), any()))
                 .willAnswer(invocation -> invocation.<Supplier<?>>getArgument(1).get());
+        // 결제를 읽은 뒤 PROCESSING으로 바꾸기 전에 만료 배치가 끼어든다
         given(paymentIdempotencyStore.beginExecution(any(), any(), any()))
-                .willReturn(PaymentIdempotencyDecision.newRequest());
-        // 상태 확인과 PROCESSING 저장 사이에 만료 배치가 끼어든다
-        willAnswer(
+                .willAnswer(
                         invocation -> {
                             scheduler.expireStaleIntents();
-                            return null;
-                        })
-                .given(paymentRateLimiter)
-                .checkBankOutboundRateLimit();
+                            return PaymentIdempotencyDecision.newRequest();
+                        });
 
         assertThatThrownBy(
                         () ->

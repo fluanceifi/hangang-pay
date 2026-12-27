@@ -106,9 +106,6 @@ class PaymentExecutionStateWriterTest {
         assertThat(result.responseSnapshot()).isSameAs(snapshot);
         assertThat(result.prepared()).isNull();
         assertThat(transaction.getStatus()).isEqualTo(TransactionStatus.SUCCESS);
-
-        verify(paymentRateLimiter, never()).checkExecutionRateLimit(any(), any(), any());
-        verify(paymentRateLimiter, never()).checkBankOutboundRateLimit();
     }
 
     @Test
@@ -128,9 +125,6 @@ class PaymentExecutionStateWriterTest {
                                         USER_ID, USER_PARTY_ID, TRANSACTION_UUID, "123456"))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("code", TransactionErrorCode.IDEMPOTENCY_CONFLICT);
-
-        verify(paymentRateLimiter, never()).checkExecutionRateLimit(any(), any(), any());
-        verify(paymentRateLimiter, never()).checkBankOutboundRateLimit();
     }
 
     @Test
@@ -151,9 +145,6 @@ class PaymentExecutionStateWriterTest {
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue(
                         "code", TransactionErrorCode.PAYMENT_ALREADY_PROCESSING);
-
-        verify(paymentRateLimiter, never()).checkExecutionRateLimit(any(), any(), any());
-        verify(paymentRateLimiter, never()).checkBankOutboundRateLimit();
     }
 
     @Test

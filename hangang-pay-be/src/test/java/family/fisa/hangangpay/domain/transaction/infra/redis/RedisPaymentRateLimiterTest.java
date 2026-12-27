@@ -86,10 +86,7 @@ class RedisPaymentRateLimiterTest {
                                 anyString())) // ttl_ms
                 .willReturn(0L);
 
-        assertThatThrownBy(
-                        () ->
-                                rateLimiter.checkExecutionRateLimit(
-                                        PARTY_ID, MERCHANT_PARTY_ID, TRANSACTION_UUID))
+        assertThatThrownBy(() -> rateLimiter.checkExecutionRateLimit(PARTY_ID, TRANSACTION_UUID))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue(
                         "code", TransactionErrorCode.PAYMENT_RATE_LIMIT_EXCEEDED);

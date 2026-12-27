@@ -64,7 +64,7 @@ public class PaymentExecutionStateWriter {
             throw new BusinessException(TransactionErrorCode.IDEMPOTENCY_CONFLICT);
         }
 
-        // 여기부터는 DB 상태로 판단한다. Redis 기록만 보면, 은행을 부르기 전에 거절된 요청(429 등)도 7일 동안 '처리 중'으로 보인다.
+        // 여기부터는 DB 상태로 판단한다. Redis 기록만 보면, 은행을 부르기 전에 끊긴 요청도 7일 동안 '처리 중'으로 보인다.
         switch (transaction.getStatus()) {
             case SUCCESS -> {
                 return PaymentExecutionPreparationResult.snapshot(settledResponse(transaction));
@@ -74,11 +74,6 @@ public class PaymentExecutionStateWriter {
                     throw new BusinessException(TransactionErrorCode.PAYMENT_ALREADY_PROCESSING);
             default -> transaction.validateExecutableStatus();
         }
-
-        paymentRateLimiter.checkExecutionRateLimit(
-                partyId, transaction.getToParty().getId(), transactionUuid);
-
-        paymentRateLimiter.checkBankOutboundRateLimit();
 
         // 상태를 확인한 뒤 만료 배치가 먼저 끝났을 수 있다. PENDING일 때만 바꾸고, 바뀐 행이 없으면 은행을 부르지 않는다.
         if (transactionRepository.claimForExecution(transactionUuid, LocalDateTime.now()) == 0) {
