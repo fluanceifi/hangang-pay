@@ -133,6 +133,13 @@ public class PaymentFixture {
                         originalUuid));
     }
 
+    public int countPayments(Payer payer) {
+        return jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM transaction WHERE from_party_id = ?",
+                Integer.class,
+                payer.partyId());
+    }
+
     public void deleteAll() {
         for (String table :
                 List.of("transaction", "wallet", "users", "merchant", "institution", "party")) {
@@ -140,7 +147,7 @@ public class PaymentFixture {
         }
     }
 
-    private void changeStatus(String uuid, TransactionStatus status, LocalDateTime changedAt) {
+    public void changeStatus(String uuid, TransactionStatus status, LocalDateTime changedAt) {
         jdbcTemplate.update(
                 "UPDATE transaction SET status = ?, created_at = ?, updated_at = ?"
                         + " WHERE transaction_uuid = ?",

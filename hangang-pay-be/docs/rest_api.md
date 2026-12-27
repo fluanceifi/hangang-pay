@@ -39,7 +39,15 @@
 ## Payment Flow
 
 QR에는 가맹점 id가 들어있다. 소비자가 QR을 스캔하면 가맹점 정보를 조회하고, 금액 입력 화면으로 전환한 뒤 결제를 실행한다.
-결제 의도 생성은 서버가 소비자·가맹점·금액 fingerprint 기준으로 30초 dedup을 적용한다. 같은 fingerprint가 30초 안에 다시 들어오면 새 거래를 만들지 않고 기존 `transactionUuid`를 반환한다.
+결제창은 열릴 때(금액을 바꾸면 다시) `requestKey`를 만들어 결제 의도 생성에 함께 보낸다. 서버는 이 키로 같은 요청인지만 알아보고, 결제 번호(`transactionUuid`)는 계속 서버가 만든다.
+
+| 요청 | 응답 |
+| --- | --- |
+| 같은 소비자가 같은 `requestKey`를 다시 보냄 (동시에 온 경우 포함) | 처음 저장한 결제의 `transactionUuid`. DB 유일 키(`from_party_id`, `request_key`)로 한 건만 저장한다 |
+| 같은 `requestKey`인데 가맹점이나 금액이 다름 | `409 IDEMPOTENCY_CONFLICT` |
+| `requestKey`는 다르지만 같은 가맹점·금액의 결제가 10분 안에 끝나지 않은 채(`PENDING`, `PROCESSING`, `UNKNOWN`) 남아 있음 | 남아 있는 결제의 `transactionUuid` |
+| 그 밖의 요청 | 새 결제 |
+
 실행되지 않은 `PENDING` 결제 의도는 10분 TTL 경과 후 5분 주기 스케줄러가 `EXPIRED`로 닫는다.
 
 ```mermaid
@@ -85,6 +93,18 @@ FAILED 시 내려가는 정규화 에러 코드:
 | `CANCEL_ALREADY_FAILED` | `422` | `TRANSACTION_ALREADY_FAILED` |
 | `CANCEL_FAILED` | `502` | 매핑되지 않은 그 외 Bank 취소 실패(폴백) |
 
+### 같은 번호로 다시 실행했을 때
+
+다시 실행해도 되는지는 DB 상태로 판단한다. Redis 기록은 저장해 둔 응답을 돌려주는 데 쓴다.
+
+| 결제 상태 | 응답 |
+| --- | --- |
+| `PENDING` (요청 제한 등으로 은행을 부르기 전에 거절된 경우 포함) | 실행한다. 동시에 온 실행은 조건부 UPDATE가 한 건만 통과시킨다 |
+| `PROCESSING`, `UNKNOWN` | `409 PAYMENT_ALREADY_PROCESSING`. `UNKNOWN` 응답을 저장해 두었으면 그 응답 |
+| `SUCCESS` | 은행을 부르지 않고 성공 결과 |
+| `FAILED` | `422 PAYMENT_ALREADY_FAILED` |
+| `EXPIRED` | `410 PAYMENT_INTENT_EXPIRED` |
+
 ### 상태 복구(Recovery)
 
 `UNKNOWN`/`PROCESSING`으로 남은 거래는 복구 API로 은행 상태를 재조회해 종단 상태(`SUCCESS`/`FAILED`)로 수렴시킨다. 재실행이 아니라 **조회(`getStatus`) 기반 확정**이다.
@@ -97,6 +117,7 @@ FAILED 시 내려가는 정규화 에러 코드:
 복구 결과 처리:
 
 - **응답은 항상 `200`**이며 `result.status`로 결과를 전달한다. 실행(`execute`)과 달리 `FAILED`여도 예외(`4xx`)가 아니라 상태값으로 내려간다.
+- 스케줄러가 먼저 확정한 결제(`SUCCESS`/`FAILED`)는 은행을 조회하지 않고 그 결과를 돌려준다. 은행에 보낸 적이 없는 결제(`PENDING`/`EXPIRED`)는 `400 PAYMENT_NOT_RECOVERABLE`로 답한다.
 - 정상 조회: 은행 상태(`SUCCESS`/`FAILED`/`PROCESSING`)를 그대로 반영한다.
 - 은행 `404 TRANSACTION_NOT_FOUND`(원장에 기록 없음): 마지막으로 상태가 바뀐 뒤 5분이 지났으면 은행에 도달하지 못한 것으로 보고 `FAILED`로 확정한다. 그 전에는 은행이 아직 처리 중일 수 있어 그대로 둔다.
 - 은행 `5xx`, 타임아웃, 은행 오류 코드가 없는 `404`: 확정하지 않고 다음 복구 주기에 재시도한다.
@@ -150,7 +171,7 @@ SMS 인증과 계좌 1원 인증은 mock으로 처리한다. 백엔드는 인증
 | `ACCOUNT-003` | 계좌 삭제 | `DELETE` | `/accounts/{accountId}` | `O` | `USER \| MERCHANT` | 본인 계좌만 삭제 |
 | `ACCOUNT-004` | 주거래 계좌 변경 | `PATCH` | `/accounts/{accountId}/primary` | `O` | `USER \| MERCHANT` | 본인 계좌만 변경 |
 | `PAY-001` | QR 가맹점 정보 조회 | `GET` | `/merchant/{merchantId}` | `O` | `USER` | QR 스캔 후 결제 플로우 진입 |
-| `PAY-002` | 결제 의도 생성 | `POST` | `/payment/intents` | `O` | `USER` | 금액·가맹점 정보 전달; 서버 fingerprint 30초 dedup 후 transactionUuid 반환 |
+| `PAY-002` | 결제 의도 생성 | `POST` | `/payment/intents` | `O` | `USER` | 금액·가맹점 정보와 `requestKey` 전달; 같은 키는 한 건만 저장하고 같은 transactionUuid 반환 (상세는 Payment Flow) |
 | `PAY-003` | 결제 실행 | `POST` | `/payment/execute` | `O` | `USER` | 소비자 전용; 결과 SUCCESS/UNKNOWN=200, FAILED=4xx (상세는 Payment Flow) |
 | `PAY-004` | 결제 상태 복구 | `POST` | `/payment/{transactionUuid}/recover` | `O` | `USER` | 결제 실패·중단 시 상태 복구 |
 | `CHARGE-001` | 충전 정보 조회 | `GET` | `/charge/init` | `O` | `USER` | 충전 한도·할인 계산 (조회 전용) |

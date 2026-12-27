@@ -60,8 +60,14 @@ public interface TransactionRepository {
     /** 만료 대상 - PAYMENT + PENDING + createdAt < threshold */
     int expireStalePendingPaymentIntents(LocalDateTime threshold, LocalDateTime now);
 
-    /** 재사용 대상 - PAYMENT + PENDING + 같은 from/to/amount + createdAt > threshold(만료 전) */
-    Optional<Transaction> findLivePendingPayment(
+    /** 같은 사용자가 같은 요청 키로 이미 저장한 결제 */
+    Optional<Transaction> findByRequestKey(Long fromPartyId, String requestKey);
+
+    /**
+     * 재사용 대상 - 끝나지 않은(PENDING/PROCESSING/UNKNOWN) PAYMENT + 같은 from/to/amount + createdAt >
+     * threshold
+     */
+    Optional<Transaction> findUnfinishedPayment(
             Long fromPartyId, Long toPartyId, BigDecimal amount, LocalDateTime threshold);
 
     /** 특정 시점 이전(exclusive)의 SUCCESS 거래 타입별 누적 금액 - 잔액 산정용 */

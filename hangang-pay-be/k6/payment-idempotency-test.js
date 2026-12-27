@@ -58,6 +58,15 @@ export const options = {
   },
 };
 
+/* 결제창이 만드는 요청 키를 k6가 대신 생성 */
+function uuidv4() {
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
 export function setup() {
   // 1. 시드 소비자 계정으로 로그인 → 세션 쿠키 확보
   const res = http.post(
@@ -92,6 +101,7 @@ export default function (data) {
       merchantPartyId: MERCHANT_PARTY_ID,
       amount: 1000,
       itemName: 'k6 멱등성 테스트',
+      requestKey: uuidv4(),
     }),
     { headers, tags: { name: 'create_intent' } },
   );

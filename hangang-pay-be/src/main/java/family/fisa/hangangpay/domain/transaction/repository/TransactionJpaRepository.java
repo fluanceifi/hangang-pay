@@ -113,14 +113,17 @@ public interface TransactionJpaRepository extends JpaRepository<Transaction, Lon
             findFirstByFromParty_IdAndTransactionTypeAndStatusOrderByCreatedAtDescIdDesc(
                     Long fromPartyId, TransactionType transactionType, TransactionStatus status);
 
-    /** 살아있는 PENDING 결제 의도 재사용 - 같은 from+to+amount, createdAt 이후(=만료 전) 가장 최근 1건 */
+    /** 같은 사용자가 같은 요청 키로 저장한 거래 (유일 키 uk_transaction_from_party_request_key) */
+    Optional<Transaction> findByFromParty_IdAndRequestKey(Long fromPartyId, String requestKey);
+
+    /** 끝나지 않은 결제 재사용 - 같은 from+to+amount, createdAt 이후 가장 최근 1건 */
     Optional<Transaction>
-            findFirstByFromParty_IdAndToParty_IdAndAmountAndTransactionTypeAndStatusAndCreatedAtAfterOrderByCreatedAtDesc(
+            findFirstByFromParty_IdAndToParty_IdAndAmountAndTransactionTypeAndStatusInAndCreatedAtAfterOrderByCreatedAtDesc(
                     Long fromPartyId,
                     Long toPartyId,
                     BigDecimal amount,
                     TransactionType transactionType,
-                    TransactionStatus status,
+                    List<TransactionStatus> statuses,
                     LocalDateTime threshold);
 
     /** 특정 시점 이전(exclusive)의 SUCCESS 거래 타입별 누적 금액 */

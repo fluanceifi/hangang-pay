@@ -1,9 +1,11 @@
 package family.fisa.hangangpaybank.domain.transaction.dto.request;
 
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 import java.math.BigDecimal;
 
 public record PaymentRequest(
         String transactionUuid,
         String fromWalletAddress,
         String toWalletAddress,
-        BigDecimal amount) {}
+        @NotNull @Positive BigDecimal amount) {}

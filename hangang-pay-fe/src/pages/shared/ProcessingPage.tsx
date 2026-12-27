@@ -7,7 +7,7 @@ import { createChargeIntent, executeCharge } from '@/api/charge'
 import { createExchangeIntent, executeExchange } from '@/api/exchange'
 import { registerUser, registerMerchant } from '@/api/auth'
 import { ApiError } from '@/api/client'
-import { ApiErrorCode } from '@/api/errorCodes'
+import { ApiErrorCode, apiErrorMessages } from '@/api/errorCodes'
 import { ProcessingView, RetryState } from '@/components/common'
 
 type FlowState = Record<string, unknown>
@@ -36,6 +36,13 @@ function invalidateUserTransactionQueries(queryClient: QueryClient) {
 
 function isPinRetryableError(code?: string) {
   return code === ApiErrorCode.INVALID_PAYMENT_PIN || code === ApiErrorCode.INVALID_PIN_NUMBER
+}
+
+// 오류를 받았지만 결제가 됐는지는 알 수 없는 경우. PAYMENT_FAILED만 5xx 중에서 실패가 확정된 응답이다.
+function isResultUnknown(err: unknown) {
+  if (!(err instanceof ApiError)) return false
+  if (err.code === ApiErrorCode.PAYMENT_ALREADY_PROCESSING) return true
+  return err.status === 0 || (err.status >= 500 && err.code !== ApiErrorCode.PAYMENT_FAILED)
 }
 
 const FLOWS: Record<string, FlowConfig> = {
@@ -205,6 +212,10 @@ function ProcessingPageContent() {
         navigate(flow.pinPath, { state: { ...(state ?? {}), error: message }, replace: true })
         return
       }
+      if (flow?.recover && isResultUnknown(err)) {
+        setUnknownResult(true)
+        return
+      }
       goError(message)
     },
     [flow, goError, navigate, state]
@@ -224,9 +235,16 @@ function ProcessingPageContent() {
     flow
       .recover(state)
       .then(applyResult)
-      // recover 자체가 실패(은행 서버 응답 없음 등)하면 화면을 이동하지 않고
-      // 재시도 화면(UNKNOWN)에 그대로 머무른다.
-      .catch(() => setUnknownResult(true))
+      .catch((err: unknown) => {
+        // 은행에 보낸 적이 없는 결제라 기다려도 결과가 나오지 않는다.
+        if (err instanceof ApiError && err.code === ApiErrorCode.PAYMENT_NOT_RECOVERABLE) {
+          goError(apiErrorMessages[err.code])
+          return
+        }
+        // recover 자체가 실패(은행 서버 응답 없음 등)하면 화면을 이동하지 않고
+        // 재시도 화면(UNKNOWN)에 그대로 머무른다.
+        setUnknownResult(true)
+      })
       .finally(() => setIsRecovering(false))
   }
 

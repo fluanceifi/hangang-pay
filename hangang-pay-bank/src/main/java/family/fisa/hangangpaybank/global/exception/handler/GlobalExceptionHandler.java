@@ -5,6 +5,7 @@ import family.fisa.hangangpaybank.global.exception.BusinessException;
 import family.fisa.hangangpaybank.global.response.ApiResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -17,6 +18,14 @@ public class GlobalExceptionHandler {
         log.warn("BusinessException: code={}, message={}", e.getCode().getCode(), e.getMessage());
         return ResponseEntity.status(e.getCode().getStatus())
                 .body(ApiResponse.onFailure(e.getCode()));
+    }
+
+    /** 요청 값 검사(@Valid)를 통과하지 못한 요청 */
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ApiResponse<?>> handleInvalidRequest(MethodArgumentNotValidException e) {
+        log.warn("잘못된 요청: {}", e.getMessage());
+        return ResponseEntity.status(GeneralErrorCode.COMMON_BAD_REQUEST.getStatus())
+                .body(ApiResponse.onFailure(GeneralErrorCode.COMMON_BAD_REQUEST));
     }
 
     @ExceptionHandler(Exception.class)
