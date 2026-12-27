@@ -45,8 +45,8 @@ public class TransactionRepositoryImpl implements TransactionRepository {
 
     /** 실행 선점 CAS - PENDING -> PROCESSING */
     @Override
-    public int claimForExecution(String transactionUuid) {
-        return jpaRepository.claimForExecution(transactionUuid);
+    public int claimForExecution(String transactionUuid, LocalDateTime now) {
+        return jpaRepository.claimForExecution(transactionUuid, now);
     }
 
     /** 사용자 거래 이력 커서 페이징 (상태, 유형 필터) */

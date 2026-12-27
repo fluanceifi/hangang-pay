@@ -23,7 +23,7 @@ public interface TransactionRepository {
     Optional<Transaction> findByTransactionUuid(String transactionUuid);
 
     /** 실행 선점 CAS - PENDING -> PROCESSING 원자적 전이. 영향 행 수(1=선점 성공, 0=비-PENDING) */
-    int claimForExecution(String transactionUuid);
+    int claimForExecution(String transactionUuid, LocalDateTime now);
 
     /** 거래 이력 페이징 (TransactionStatus=SUCCESS, TransactionType= ?) */
     Window<Transaction> findTransactionByPartyId(

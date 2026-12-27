@@ -346,6 +346,44 @@ class TransactionRepositoryImplTest {
         assertThat(status("stale-charge-pending")).isEqualTo(TransactionStatus.PENDING);
     }
 
+    @Test
+    @DisplayName("실행 선점: PENDING만 PROCESSING으로 바꾸고, 복구 배치가 보는 updatedAt도 선점 시각으로 바꾼다")
+    void claimForExecution_claimsOnlyPendingAndRefreshesUpdatedAt() {
+        Party user = persistParty(PartyType.USER);
+        Party merchant = persistParty(PartyType.MERCHANT);
+        LocalDateTime createdAt = LocalDateTime.of(2026, 6, 12, 10, 0);
+        LocalDateTime claimedAt = LocalDateTime.of(2026, 6, 12, 10, 9);
+        persistTransaction(
+                "claim-pending",
+                TransactionType.PAYMENT,
+                TransactionStatus.PENDING,
+                user,
+                merchant,
+                new BigDecimal("10000"),
+                null,
+                createdAt);
+        persistTransaction(
+                "claim-expired",
+                TransactionType.PAYMENT,
+                TransactionStatus.EXPIRED,
+                user,
+                merchant,
+                new BigDecimal("10000"),
+                null,
+                createdAt);
+        entityManager.clear();
+
+        assertThat(transactionRepository.claimForExecution("claim-pending", claimedAt)).isOne();
+        assertThat(transactionRepository.claimForExecution("claim-pending", claimedAt)).isZero();
+        assertThat(transactionRepository.claimForExecution("claim-expired", claimedAt)).isZero();
+
+        Transaction claimed =
+                transactionRepository.findByTransactionUuid("claim-pending").orElseThrow();
+        assertThat(claimed.getStatus()).isEqualTo(TransactionStatus.PROCESSING);
+        assertThat(claimed.getUpdatedAt()).isEqualTo(claimedAt);
+        assertThat(status("claim-expired")).isEqualTo(TransactionStatus.EXPIRED);
+    }
+
     private TransactionStatus status(String transactionUuid) {
         return transactionRepository
                 .findByTransactionUuid(transactionUuid)

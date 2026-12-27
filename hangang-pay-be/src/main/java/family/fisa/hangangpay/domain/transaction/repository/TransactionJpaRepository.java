@@ -36,10 +36,11 @@ public interface TransactionJpaRepository extends JpaRepository<Transaction, Lon
     @Modifying(clearAutomatically = true)
     @Query(
             "UPDATE Transaction t "
-                    + "SET t.status = family.fisa.hangangpay.domain.transaction.entity.TransactionStatus.PROCESSING "
+                    + "SET t.status = family.fisa.hangangpay.domain.transaction.entity.TransactionStatus.PROCESSING, "
+                    + "t.updatedAt = :now "
                     + "WHERE t.transactionUuid = :uuid "
                     + "AND t.status = family.fisa.hangangpay.domain.transaction.entity.TransactionStatus.PENDING")
-    int claimForExecution(@Param("uuid") String uuid);
+    int claimForExecution(@Param("uuid") String uuid, @Param("now") LocalDateTime now);
 
     /** 거래 이력 페이징 - 수취자(toParty) fetch join */
     @EntityGraph(attributePaths = {"toParty"})
