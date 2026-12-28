@@ -1,0 +1,41 @@
+# 고치기 전 코드와 지금 코드를 같은 방법으로 시험한다. 쓰는 법은 README.md에 있다.
+name: hangangpay-measure
+
+services:
+  measure:
+    build:
+      context: .
+      additional_contexts:
+        before: https://github.com/fluanceifi/hangang-pay.git#f1abc4303c18b0c12ce3a9e2140bee774c57ede3 # 2026-06-22
+        after: ..
+    volumes:
+      - ./results:/measure/results
+    depends_on:
+      mysql: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      redis: { condition: service_started }
+
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+    healthcheck:
+      # 처음 켜질 때 잠깐 뜨는 준비용 서버는 TCP를 받지 않으므로, TCP로 물어봐야 진짜 준비된 때를 안다
+      test: mysql -h127.0.0.1 -uroot -proot -e 'select 1'
+      interval: 3s
+      retries: 60
+
+  redis:
+    image: redis:7.0-alpine
+
+  rabbitmq:
+    image: rabbitmq:3.12-management
+    volumes:
+      # 은행 서버가 쓰는 교환기(x-modulus-hash)는 기본으로 꺼져 있는 rabbitmq_sharding 플러그인에 들어 있다
+      - ./image/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+    healthcheck:
+      # rabbitmq-diagnostics는 쿠키 파일을 root로 먼저 만들어 서버가 켜지지 못하게 할 때가 있어, 포트만 확인한다
+      test: bash -c 'echo > /dev/tcp/127.0.0.1/5672 && echo > /dev/tcp/127.0.0.1/15672'
+      interval: 5s
+      timeout: 5s
+      retries: 60

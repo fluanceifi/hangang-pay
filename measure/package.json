@@ -1,0 +1,10 @@
+{
+  "name": "hangangpay-measure",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "ioredis": "^6.2.0",
+    "js-sha3": "^0.16.0",
+    "mysql2": "^3.27.0"
+  }
+}

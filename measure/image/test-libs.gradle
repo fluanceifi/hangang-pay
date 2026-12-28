@@ -1,0 +1,12 @@
+// 시험을 Gradle 없이 돌릴 수 있게, 필요한 라이브러리와 JUnit 실행기를 한 폴더에 모은다.
+allprojects {
+    afterEvaluate {
+        configurations.create('console')
+        dependencies.add('console', 'org.junit.platform:junit-platform-console')
+        tasks.register('testLibs', Copy) {
+            from configurations.testRuntimeClasspath, configurations.console
+            into '/out/test/lib'
+            duplicatesStrategy = 'exclude'
+        }
+    }
+}

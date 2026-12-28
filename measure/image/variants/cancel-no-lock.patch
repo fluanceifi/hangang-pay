@@ -1,0 +1,14 @@
+원 결제를 잠그지 않고 읽는다. 5번 시험의 "잠그지 않음".
+
+diff --git a/hangang-pay-be/src/main/java/family/fisa/hangangpay/domain/transaction/repository/TransactionJpaRepository.java b/hangang-pay-be/src/main/java/family/fisa/hangangpay/domain/transaction/repository/TransactionJpaRepository.java
+index 0d40503..0e2e2c1 100644
+--- a/hangang-pay-be/src/main/java/family/fisa/hangangpay/domain/transaction/repository/TransactionJpaRepository.java
++++ b/hangang-pay-be/src/main/java/family/fisa/hangangpay/domain/transaction/repository/TransactionJpaRepository.java
+@@ -34,7 +34,6 @@ public interface TransactionJpaRepository extends JpaRepository<Transaction, Lon
+     Optional<Transaction> findByTransactionUuid(String transactionUuid);
+ 
+     /** 행을 잠그며 조회. 지갑이나 사용자 행까지 잠그지 않도록 fetch join을 쓰지 않는다. */
+-    @Lock(LockModeType.PESSIMISTIC_WRITE)
+     @Query("SELECT t FROM Transaction t WHERE t.id = :id AND t.transactionType = :type")
+     Optional<Transaction> findByIdAndTransactionTypeForUpdate(
+             @Param("id") Long id, @Param("type") TransactionType type);

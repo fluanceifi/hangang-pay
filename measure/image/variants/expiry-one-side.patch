@@ -1,0 +1,17 @@
+실행 쪽에서 "PENDING일 때만 바꾼다"는 조건을 뺀다. 만료 쪽 조건은 그대로다. 3번 시험의 "만료 쪽에만 있음".
+
+diff --git a/hangang-pay-be/src/main/java/family/fisa/hangangpay/domain/transaction/service/payment/PaymentExecutionStateWriter.java b/hangang-pay-be/src/main/java/family/fisa/hangangpay/domain/transaction/service/payment/PaymentExecutionStateWriter.java
+index 33534cb..e1a099a 100644
+--- a/hangang-pay-be/src/main/java/family/fisa/hangangpay/domain/transaction/service/payment/PaymentExecutionStateWriter.java
++++ b/hangang-pay-be/src/main/java/family/fisa/hangangpay/domain/transaction/service/payment/PaymentExecutionStateWriter.java
+@@ -76,9 +76,7 @@ public class PaymentExecutionStateWriter {
+         }
+ 
+         // 상태를 확인한 뒤 만료 배치가 먼저 끝났을 수 있다. PENDING일 때만 바꾸고, 바뀐 행이 없으면 은행을 부르지 않는다.
+-        if (transactionRepository.claimForExecution(transactionUuid, LocalDateTime.now()) == 0) {
+-            throw new BusinessException(TransactionErrorCode.INVALID_PAYMENT_STATUS);
+-        }
++        transaction.markProcessing();
+ 
+         return PaymentExecutionPreparationResult.prepared(
+                 PaymentExecutionPrepared.from(transaction, requestHash));
