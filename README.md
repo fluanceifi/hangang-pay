@@ -76,6 +76,5 @@
 
 <img width="2246" height="750" alt="image" src="https://github.com/user-attachments/assets/89856659-b3d2-4605-8ed7-f3a6389c7cc8" />
 
-
-
-
+### 결제 시험 결과
+- 고치기 전과 고친 뒤의 코드를 같은 방법으로 시험한 [터미널 화면과 시험 코드](measure/README.md)
